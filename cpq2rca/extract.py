@@ -68,6 +68,7 @@ def extract(conn: Connector, run_dir: str | Path, include_inactive_products: boo
         progress("Automation (flows, Apex triggers, validation rules)")
     _extract_automation(conn, out, manifest)
 
+    _extract_lookup_objects(conn, out, manifest, progress)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
     return manifest
 
@@ -165,3 +166,33 @@ def _extract_one(conn: Connector, spec, out: Path, manifest: dict, include_inact
     }
     if missing:
         log.info("%s: %d catalogued fields not present: %s", spec.name, len(missing), missing)
+
+def _extract_lookup_objects(conn: Connector, out: Path, manifest: dict, progress=None):
+    """Extract the data of lookup tables used by price/product rules
+    (e.g. SBQQ__LookupData__c or custom objects) - it becomes RCA decision tables."""
+    names = set()
+    for obj in ("SBQQ__PriceRule__c", "SBQQ__ProductRule__c"):
+        f = out / f"{obj}.json"
+        if f.exists():
+            names |= {r.get("SBQQ__LookupObject__c") for r in json.loads(f.read_text())}
+    manifest["lookup_objects"] = {}
+    for name in sorted(n for n in names if n):
+        if progress:
+            progress(f"lookup table {name}")
+        try:
+            fields = sorted(conn.describe_fields(name))
+            records = conn.query_all(name, fields)
+        except ObjectNotFound:
+            manifest["lookup_objects"][name] = {"status": "missing", "count": 0}
+            manifest["warnings"].append(f"Lookup table {name} used by rules was not found")
+            continue
+        except ApiLimitExceeded:
+            raise
+        except Exception as e:  # noqa: BLE001 - never fail the run on a lookup table
+            manifest["lookup_objects"][name] = {"status": "error", "count": 0, "error": str(e)[:300]}
+            manifest["warnings"].append(f"Lookup table {name} could not be read: {e.__class__.__name__}")
+            continue
+        payload = json.dumps(records, indent=1, default=str)
+        (out / f"lookup__{name}.json").write_text(payload)
+        manifest["lookup_objects"][name] = {"status": "extracted", "count": len(records), "fields": fields,
+                                            "file": f"lookup__{name}.json"}

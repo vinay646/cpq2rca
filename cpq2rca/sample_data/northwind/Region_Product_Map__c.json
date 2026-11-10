@@ -1,0 +1,14 @@
+[
+  {
+    "Id": "a435g0000000001AAA",
+    "Name": "EMEA-ADD-SBX",
+    "Region__c": "EMEA",
+    "Product__c": "01t5g0000000008AAA"
+  },
+  {
+    "Id": "a435g0000000002AAA",
+    "Name": "APAC-STO-1TB",
+    "Region__c": "APAC",
+    "Product__c": "01t5g0000000010AAA"
+  }
+]

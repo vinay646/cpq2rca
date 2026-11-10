@@ -101,7 +101,7 @@ CATALOG: list[ObjectSpec] = [
     _o("SBQQ__ProductRule__c", "Product Rule", "Product Rules",
        ["SBQQ__Active__c", "SBQQ__Type__c", "SBQQ__Scope__c", "SBQQ__EvaluationEvent__c",
         "SBQQ__EvaluationOrder__c", "SBQQ__ConditionsMet__c", "SBQQ__AdvancedCondition__c",
-        "SBQQ__ErrorMessage__c", "SBQQ__LookupObject__c", "SBQQ__Description__c"],
+        "SBQQ__ErrorMessage__c", "SBQQ__LookupObject__c"],
        rca_target="Configurator constraint rule / Business Rules Engine"),
     _o("SBQQ__ErrorCondition__c", "Error Condition", "Product Rules",
        ["SBQQ__Rule__c", "SBQQ__Index__c", "SBQQ__TestedObject__c", "SBQQ__TestedField__c",
@@ -300,6 +300,42 @@ RCA_OBJECT = {"SBQQ__Quote__c": "Quote", "SBQQ__QuoteLine__c": "QuoteLineItem",
 
 # Objects whose Flows, Apex triggers and validation rules are inventoried.
 AUTOMATION_OBJECTS = sorted({s.name for s in CATALOG} | set(SCHEMA_OBJECTS))
+
+
+# Lookups that must be populated for a record to make sense. A blank value
+# usually means the parent was deleted (orphan record).
+REQUIRED_PARENTS: dict[str, tuple[str, ...]] = {
+    "PricebookEntry": ("Pricebook2Id", "Product2Id"),
+    "SBQQ__ProductFeature__c": ("SBQQ__ConfiguredSKU__c",),
+    "SBQQ__ProductOption__c": ("SBQQ__ConfiguredSKU__c", "SBQQ__OptionalSKU__c"),
+    "SBQQ__OptionConstraint__c": ("SBQQ__ConfiguredSKU__c", "SBQQ__ConstrainingOption__c", "SBQQ__ConstrainedOption__c"),
+    "SBQQ__ConfigurationAttribute__c": ("SBQQ__Product__c",),
+    "SBQQ__ErrorCondition__c": ("SBQQ__Rule__c",),
+    "SBQQ__ProductAction__c": ("SBQQ__Rule__c",),
+    "SBQQ__ConfigurationRule__c": ("SBQQ__Product__c", "SBQQ__ProductRule__c"),
+    "SBQQ__PriceCondition__c": ("SBQQ__Rule__c",),
+    "SBQQ__PriceAction__c": ("SBQQ__Rule__c",),
+    "SBQQ__DiscountTier__c": ("SBQQ__Schedule__c",),
+    "SBQQ__BlockPrice__c": ("SBQQ__Product__c",),
+    "SBQQ__ContractedPrice__c": ("SBQQ__Product__c",),
+    "SBQQ__Cost__c": ("SBQQ__Product__c",),
+    "SBQQ__Dimension__c": ("SBQQ__Product__c",),
+    "SBQQ__TemplateSection__c": ("SBQQ__Template__c",),
+    "SBQQ__ProcessInput__c": ("SBQQ__QuoteProcess__c",),
+}
+
+# Custom actions that the CPQ package installs. They are line-editor plumbing
+# with built-in equivalents in RCA, so they are not migration work.
+STANDARD_CPQ_ACTIONS = {
+    "Add Favorites", "Upgrade Assets", "Renew Subscriptions", "Clone Group", "Delete Group",
+    "Optional: All - Group", "Optional: None - Group", "Reset Discounts - Group", "Amend Subscriptions",
+    "Add Recommendations", "Add Products", "Reset Discounts - Quote", "Separator", "Add Group", "Ungroup",
+    "Delete Lines", "Optional: All - Quote", "Optional: None - Quote", "Quick Save", "Calculate", "Cancel",
+    "Save", "Add To Favorites", "Remove From Favorites", "Reconfigure Line", "Desegment Line", "Clone Line",
+    "Delete Line", "Resegment Line", "View Discount Schedule", "View Rate Card", "View Consumption Schedule",
+    "View Pricing Guidance", "Apply Edit Rules", "Launch External", "Edit Lines", "Add Bundle Products",
+    "Add Option Products", "Save & Exit", "Delete", "Clone", "Reset Discounts", "Calculate Quote",
+}
 
 
 def config_objects() -> list[ObjectSpec]:

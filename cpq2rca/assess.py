@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 
 import networkx as nx
 
-from .catalog import BY_NAME, CATEGORY_ORDER, RCA_OBJECT, SCHEMA_OBJECTS, TWIN_PAIRS
+from .catalog import BY_NAME, CATEGORY_ORDER, RCA_OBJECT, REQUIRED_PARENTS, SCHEMA_OBJECTS, TWIN_PAIRS
 from .model import Dataset, field_label
 
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}
@@ -51,7 +51,35 @@ def findings(ds: Dataset, items: list[dict]) -> list[dict]:
                 out.append(_finding("Low", it["category"], f"{it['type']} '{it['name']}' is unused", n, [it["id"]],
                                     "Retire instead of migrating."))
 
-    inactive = [it for it in items if not it["active"]]
+    # orphans: required parent lookup is blank (parent usually deleted)
+    orphan_lines, orphan_total = [], 0
+    for obj, fields in REQUIRED_PARENTS.items():
+        recs = ds.get(obj)
+        bad = [r for r in recs if any(not r.get(f) for f in fields)]
+        if bad:
+            orphan_total += len(bad)
+            blank = sorted({f for r in bad for f in fields if not r.get(f)})
+            orphan_lines.append(f"{BY_NAME[obj].label}: {len(bad)} of {len(recs)} record(s) with blank {', '.join(blank)}")
+    if orphan_total:
+        out.append(_finding("Medium", "Data integrity", f"{orphan_total} orphan record(s) with no parent",
+                            "Records whose parent lookup is blank, usually because the parent product, rule or bundle "
+                            "was deleted. They do nothing in CPQ today and are left out of the explanations.",
+                            orphan_lines, "Confirm in CPQ (check the Recycle Bin), then exclude from migration or clean up."))
+
+    std = [it for it in items if it["type"] == "Custom Action (standard CPQ)"]
+    if std:
+        out.append(_finding("Low", "Code & Process", f"{len(std)} standard CPQ line-editor actions - no migration needed",
+                            "Installed by the CPQ package (Save, Calculate, Add Products...). RCA has built-in equivalents.",
+                            [i["name"] for i in std], "No action; excluded from effort."))
+    for it in items:
+        if it["type"] == "Configurable Product" and any("nothing to configure" in n for n in it["notes"]):
+            out.append(_finding("Low", "Bundles", f"'{it['name']}' is configurable but has nothing to configure",
+                                it["notes"][0], [it["id"]], "Migrate as a simple product or add the missing options."))
+        if it["type"].startswith("Price Rule") and any("no actions" in n for n in it["notes"]):
+            out.append(_finding("Low", "Price Rules", f"Price rule '{it['name']}' has no actions", "It has no effect.",
+                                [it["id"]], "Retire, or add the missing action."))
+
+    inactive = [it for it in items if not it["active"] and it["type"] != "Custom Action (standard CPQ)"]
     if inactive:
         out.append(_finding("Low", "Hygiene", f"{len(inactive)} inactive rule(s) / record(s)",
                             "Inactive configuration usually does not need migrating.",
