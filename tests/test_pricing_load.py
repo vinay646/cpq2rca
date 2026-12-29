@@ -160,3 +160,28 @@ def test_rule_without_tag_mapping_is_skipped_with_reason(work):
     assert it["element"].startswith("Formula Based Pricing")
     steps, why = pricing_load.build_rule_steps(it, 1, pricing_load._tag_map(work))
     assert not steps and "Employee_Count__c" in why and "tag_map.json" in why
+
+
+def test_formula_evaluation_for_the_price_test():
+    f = "IF(ItemSubscriptionTerm >= 24, 0.1, 0.05)"
+    assert pricing_load._eval_formula(f, {"ItemSubscriptionTerm": 36}) == 0.1
+    assert pricing_load._eval_formula(f, {"ItemSubscriptionTerm": 12}) == 0.05
+    assert pricing_load._eval_formula("IF(AND(LineItemQuantity = 1, ListPrice <> 0), 5, 0)",
+                                      {"LineItemQuantity": 1, "ListPrice": 10}) == 5
+    assert pricing_load._eval_formula("__import__('os')", {}) is None
+
+
+def test_price_test_switches_the_copy_off_again(work):
+    add_live_like_rule(work)
+    (work / "pricing").mkdir(exist_ok=True)
+    (work / "pricing" / "tag_map.json").write_text(json.dumps({"Employee_Count__c": "EmployeeCount"}))
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    assert "copy" in pricing_load.test_procedure(conn, Dataset(work), work)["errors"][0]  # nothing to test yet
+    pricing_load.apply_procedure(conn, Dataset(work), work)
+    r = pricing_load.test_procedure(conn, Dataset(work), work)
+    assert r["errors"]  # the practice org has no pricing engine; the test reports it instead of failing
+    vers = json.loads((org / "ExpressionSetVersion.json").read_text())
+    assert not any(v["IsActive"] for v in vers if "CPQ2RCA" in (v.get("ApiName") or ""))
+    lines = [{"NetUnitPrice": {"value": 90.0, "dataPath": ["CTX_Quote_1", "CTX_QuoteLineItem_2"]}}]
+    assert pricing_load._line_values(lines, "NetUnitPrice") == {2: 90.0}

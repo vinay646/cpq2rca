@@ -117,7 +117,7 @@ def main(argv=None):
     p.add_argument("--logo")
     p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
                                        "(plan / apply / rollback / inspect)")
-    p.add_argument("action", choices=["plan", "apply", "rollback", "inspect"])
+    p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test"])
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
@@ -206,6 +206,19 @@ def main(argv=None):
                 print(f"  context keys: {r['context']['keys']}")
             for e in r["errors"]:
                 print(f"  error: {e}")
+            return
+        if args.action == "test":
+            r = pricing_load.test_procedure(make_connector(args.target), Dataset(out), out)
+            print(f"Pricing test: {len(r['lines'])} line(s), copy switched off again: {r.get('switched_off_again')}, "
+                  f"errors {len(r['errors'])}")
+            for ln in r["lines"]:  # no product codes or prices in logs
+                print(f"  line {ln['line']}: rule {ln['rule']}, term {ln['term']} -> {ln['verdict']}; base procedure "
+                      f"{'same as list' if ln['base_net'] == ln['list_used'] else 'differs from list'}")
+            print(f"  result keys: {r.get('result_keys')}")
+            for k, v in (r.get("process_errors") or {}).items():
+                print(f"  pricing errors ({k}): {re.sub(r'01t[0-9A-Za-z]{12,15}', '01t...', v)[:600]}")
+            for x in r["notes"] + r["errors"]:
+                print(f"  {'error' if x in r['errors'] else 'note'}: {re.sub(r'01t[0-9A-Za-z]{12,15}', '01t...', x)}")
             return
         if args.action != "plan":
             if not args.target:
