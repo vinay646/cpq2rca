@@ -15,6 +15,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 th{background:var(--navy);color:#fff;text-align:left;font-weight:600;padding:8px 10px;font-size:13px}
 td{padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}tr:nth-child(even) td{background:#FAFCFE}
 .tbl{overflow-x:auto}
+.tbl td code{overflow-wrap:anywhere}
 .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;color:#fff}
 .Direct{background:var(--direct)}.Adapt{background:var(--adapt)}.Redesign{background:var(--redesign)}.Retire{background:var(--retire)}
 .High{background:var(--redesign)}.Medium{background:var(--adapt)}.Low{background:var(--retire)}
