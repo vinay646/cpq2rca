@@ -17,8 +17,10 @@ Tester mode ("Connect Salesforce org" login): env SF_OAUTH_CLIENT_ID etc., see c
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -138,6 +140,12 @@ def main(argv=None):
         out = Path(args.out)
         s = rules_load.write_plan(Dataset(out), out, logo=args.logo)
         print(f"Product rules: {s['models']} constraint model(s) | rules {s['counts']} -> {out / 'rules'}")
+        plan = json.loads((out / "rules" / "plan.json").read_text())
+        why = Counter(re.sub(r"'[^']*'|\b[A-Z0-9][A-Z0-9_-]{2,}\b", "X", n)  # reasons without names or codes
+                      for it in [i for m in plan["all_models"] for i in m["items"]] + plan["unplaced"]
+                      if it["status"] != "Translated" for n in it["notes"][:1])
+        for n, k in why.most_common(8):
+            print(f"  not translated ({k}x): {n}")
         if args.action != "plan":
             if not args.target:
                 raise SystemExit("--target is required for apply and rollback")
