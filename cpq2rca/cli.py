@@ -130,6 +130,8 @@ def main(argv=None):
                   f"{ts['quotes_to_recreate']} open quotes to close or recreate | "
                   f"recommended option {t['recommendation']['option']}")
             print(f"  contracts per reason: {ts['contract_flags']}")
+            for w in t.get("warnings") or []:
+                print(f"  warning: {w}")
     files = pipeline.build_documents(args.out, logo=getattr(args, "logo", None))
     for f in files:
         print(f"Wrote {f}")

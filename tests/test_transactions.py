@@ -195,3 +195,15 @@ def test_line_without_product(tmp_path):
     c = contract(rd, "00001007")
     assert c["decision"] == "Fix data first" and "no_product" in c["flags"]
     assert any("Fix the data behind the 2 blocked" in w for w in rd["recommendation"]["why"])
+
+
+def test_unreadable_fields_are_not_blamed_on_data(tmp_path):
+    class NoProductField(FolderConnector):
+        def describe_fields(self, sobject):
+            f = super().describe_fields(sobject)
+            return f - {"SBQQ__Product__c"} if sobject == "SBQQ__Subscription__c" else f
+
+    extract(NoProductField(SAMPLE), tmp_path)
+    rd = analyse(tmp_path)["transactions"]
+    assert not any("no_product" in c["flags"] for c in rd["contracts"])
+    assert any("SBQQ__Product__c not readable" in w for w in rd["warnings"])

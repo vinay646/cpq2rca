@@ -227,6 +227,8 @@ def _readiness_section(doc, rd: dict) -> None:
         "created by activating an order, so each active contract is rebuilt as one activated order from "
         "today's position (amendments collapsed), and billing is brought forward with a catch-up run. "
         "Open quotes are closed before a quote freeze or recreated so they are repriced.")
+    for w in rd.get("warnings") or []:
+        doc.add_paragraph(f"Note: {w}")
     p = doc.add_paragraph()
     r = p.add_run(f"Recommended cut-over: option {rec['option']} - {rec['title']}")
     r.bold = True

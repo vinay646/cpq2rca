@@ -305,7 +305,9 @@ def readiness(ds) -> dict | None:
         for s in subs:
             groups[(root(s), s.get("SBQQ__SegmentKey__c") or "", s.get("SBQQ__SegmentIndex__c") or "")].append(s)
             p = products.get(s.get("SBQQ__Product__c"))
-            if not s.get("SBQQ__Product__c"):
+            if "SBQQ__Product__c" not in sub_fields:
+                pass  # field not readable: reported in "warnings", not blamed on the data
+            elif not s.get("SBQQ__Product__c"):
                 flags["no_product"] += 1
             elif not p:
                 flags["product_missing"] += 1
@@ -399,8 +401,24 @@ def readiness(ds) -> dict | None:
     flag_totals = Counter()
     for c in contracts:
         flag_totals.update({f: 1 for f in c["flags"]})
+    warnings = []
+    det = ds.manifest.get("transaction_detail") or {}
+    for key, needed in (("SBQQ__Subscription__c", ("SBQQ__Contract__c", "SBQQ__Product__c", "SBQQ__Quantity__c",
+                                                    "SBQQ__NetPrice__c", "SBQQ__EndDate__c")),
+                        ("Contract", ("AccountId", "EndDate", "Status")),
+                        ("SBQQ__Quote__c", ("SBQQ__Status__c", "SBQQ__ExpirationDate__c"))):
+        meta = det.get(key) or {}
+        if meta.get("status") != "extracted":
+            if meta:
+                warnings.append(f"{key} detail not available ({meta.get('status')}): readiness is incomplete")
+            continue
+        unread = [f for f in needed if f not in (meta.get("fields") or [])]
+        if unread:
+            warnings.append(f"{key}: {', '.join(unread)} not readable by the integration user, so checks "
+                            "that need them were skipped")
     result = {
         "as_of": str(today),
+        "warnings": warnings,
         "detail": ds.manifest.get("transaction_detail", {}),
         # most urgent first: data fixes, then review, then renewals by end date
         "contracts": sorted(contracts, key=lambda c: (URGENCY.index(c["decision"]), c["days_left"] or 10**6)),
