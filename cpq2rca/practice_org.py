@@ -27,6 +27,9 @@ def create(run_dir: Path) -> Path:
         # one placeholder row per object so the folder connector knows the fields (removed below)
         "Product2": [{"Id": "x", "Name": "", "ProductCode": "", "ExternalId": "", "Family": "", "Description": "",
                       "IsActive": True, "Type": "", "ConfigureDuringSale": "", "IsAssetizable": False, "BasedOnId": ""}],
+        "ProductCatalog": [{"Id": "x", "Name": "", "Code": "", "Description": ""}],
+        "ProductCategory": [{"Id": "x", "Name": "", "Code": "", "CatalogId": "", "SortOrder": 0, "IsNavigational": True}],
+        "ProductCategoryProduct": [{"Id": "x", "ProductCategoryId": "", "ProductId": "", "IsPrimaryCategory": True}],
         "PriceAdjustmentTier": [{"Id": "x", "PriceAdjustmentScheduleId": "", "Product2Id": "",
                                  "ProductSellingModelId": "", "LowerBound": 0, "UpperBound": 0, "TierType": "",
                                  "TierValue": 0, "EffectiveFrom": ""}],
