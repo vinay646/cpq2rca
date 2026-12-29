@@ -25,6 +25,16 @@ on:
         type: choice
         options: [none, plan, apply, rollback]
         default: none
+      rules_action:
+        description: "Product rules (constraint models) in the Revenue Cloud org: apply (CREATES and activates) or rollback; runs after the catalog step"
+        type: choice
+        options: [none, apply, rollback]
+        default: none
+      pricing_action:
+        description: "Discount tiers in the Revenue Cloud org: apply (CREATES) or rollback; runs after the product rules step"
+        type: choice
+        options: [none, apply, rollback]
+        default: none
 
 permissions:
   contents: read
@@ -107,6 +117,22 @@ jobs:
           case "$ACTION" in plan|apply|rollback) ;; *) echo "Invalid action"; exit 1;; esac
           cpq2rca catalog "$ACTION" --out "runs/$RUN_NAME" --target sf:rca-target
           if [ "$ACTION" != plan ]; then cpq2rca catalog plan --out "runs/$RUN_NAME" --target sf:rca-target; fi
+      - name: Product rules in the Revenue Cloud org (${{ inputs.rules_action }})
+        if: inputs.rca_auth_secret != '' && inputs.rules_action != 'none'
+        env:
+          RUN_NAME: ${{ inputs.run_name }}
+          ACTION: ${{ inputs.rules_action }}
+        run: |
+          case "$ACTION" in apply|rollback) ;; *) echo "Invalid action"; exit 1;; esac
+          cpq2rca rules "$ACTION" --out "runs/$RUN_NAME" --target sf:rca-target
+      - name: Discount tiers in the Revenue Cloud org (${{ inputs.pricing_action }})
+        if: inputs.rca_auth_secret != '' && inputs.pricing_action != 'none'
+        env:
+          RUN_NAME: ${{ inputs.run_name }}
+          ACTION: ${{ inputs.pricing_action }}
+        run: |
+          case "$ACTION" in apply|rollback) ;; *) echo "Invalid action"; exit 1;; esac
+          cpq2rca pricing "$ACTION" --out "runs/$RUN_NAME" --target sf:rca-target
       - name: Reconcile Revenue Cloud with the load files (read-only)
         continue-on-error: true
         env:
