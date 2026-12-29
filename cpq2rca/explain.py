@@ -832,9 +832,13 @@ def explain_quote_terms(ds: Dataset) -> list[dict]:
             it["active"] = False
         body = re.sub(r"<[^>]+>", " ", t.get("SBQQ__Body__c") or "")
         body = re.sub(r"\s+", " ", body).strip()
-        it["summary"] = (f"Contract clause printed in the quote document"
-                         + (" when its conditions are met." if conds else " on every quote.")
-                         + (" Locked: reps cannot edit it." if t.get("SBQQ__Locked__c") else ""))
+        printed = ("Contract clause printed in the quote document"
+                   + (" when its conditions are met." if conds else " on every quote."))
+        if not it["active"]:
+            printed = (f"{status} contract clause: not printed in quote documents until it is approved. "
+                       f"Once approved it would be printed"
+                       + (" when its conditions are met." if conds else " on every quote."))
+        it["summary"] = printed + (" Locked: reps cannot edit it." if t.get("SBQQ__Locked__c") else "")
         it["when"] = "When the quote document is generated."
         ex = []
         for c in conds:

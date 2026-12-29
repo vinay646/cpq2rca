@@ -21,6 +21,8 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
+from .catalog import REQUIRED_PARENTS
+
 SCHEMA_FILE = Path(__file__).resolve().parent / "knowledge" / "rca_schema.json"
 
 IMPORTANCE = {"R": "Required", "D": "Defaulted", "C": "Set once (create-only)", "O": "Optional",
@@ -230,6 +232,13 @@ CHECK_BLANKS = {("Product2", "ProductCode"), ("ProductRelatedComponent", "ChildP
                 ("ProductRelatedComponent", "ProductComponentGroupId")}
 
 
+def _orphan(cpq_obj: str, rec: dict) -> bool:
+    """A required parent lookup is blank (parent usually deleted). Orphans are
+    reported by their own finding and left out of the migration, so they are
+    not counted as missing values here."""
+    return any(_blank(rec.get(f)) for f in REQUIRED_PARENTS.get(cpq_obj, ()) if f in rec)
+
+
 def _missing(recs: list[dict], src: str) -> int | None:
     """Records with no value in any of the '|'-separated source fields, or None
     when the source fields were not extracted."""
@@ -246,9 +255,10 @@ def field_requirements(ds) -> list[dict]:
     rows = []
     transactions = ds.manifest.get("transactions") or {}
     for cpq_obj, targets in TARGETS.items():
-        recs = ds.records.get(cpq_obj)
+        all_recs = ds.records.get(cpq_obj) or []
+        recs = [r for r in all_recs if not _orphan(cpq_obj, r)]
         n_txn = transactions.get(cpq_obj)
-        if not recs and not n_txn:
+        if not all_recs and not n_txn:
             continue
         for rca_obj in targets:
             fields = rca_fields(rca_obj)
@@ -276,9 +286,9 @@ def field_requirements(ds) -> list[dict]:
                 rows.append({
                     "cpq_object": cpq_obj, "rca_object": rca_obj, "field": name, "label": f.get("l", name),
                     "type": f.get("t", ""), "importance": imp, "source": src or "", "note": note,
-                    "status": status, "records": len(recs) if recs else n_txn, "missing": missing,
+                    "status": status, "records": len(recs) if all_recs else n_txn, "missing": missing,
                     "values": f.get("v", []), "refers_to": f.get("r", []), "description": f.get("d", ""),
-                    "data_checked": bool(recs),
+                    "data_checked": bool(recs), "orphans_excluded": len(all_recs) - len(recs),
                 })
     rows.sort(key=lambda r: (list(TARGETS).index(r["cpq_object"]),
                              TARGETS[r["cpq_object"]].index(r["rca_object"]),
