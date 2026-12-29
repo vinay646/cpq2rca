@@ -1,14 +1,18 @@
 {% extends "base.html" %}{% block title %}Pricing{% endblock %}{% block body %}
 <h1>Pricing &rarr; Revenue Cloud pricing</h1>
-<div class="sub">Discount schedules are created as price adjustment tiers. Each price rule is shown with the pricing
-procedure element it becomes. The tool does not edit the pricing procedure: clone the active one, add these elements,
-simulate, then activate the clone. <a href="{{ url_for('steps_page', name=name) }}">Back to Migration steps</a></div>
+<div class="sub">Discount schedules are created as price adjustment tiers. Price rules that set a line discount or
+price are added to an <b>inactive copy</b> of the org's active pricing procedure (CPQ2RCA_PricingProcedure); the
+original is never changed. Simulate the copy, then activate it when you are ready. Custom CPQ fields need a pricing
+tag: map them in <code>pricing/tag_map.json</code>. <a href="{{ url_for('steps_page', name=name) }}">Back to Migration steps</a></div>
 <div class="grid"><div class="card kpi"><div class="l">Discount schedules</div><div class="v">{{ tr.counts.schedules }}</div></div>
 <div class="card kpi"><div class="l">Tier records</div><div class="v">{{ tr.counts.tiers }}</div></div>
 {% for k, v in tr.counts.rules.items() %}<div class="card kpi"><div class="l">Price rules {{ k|lower }}</div><div class="v">{{ v }}</div></div>{% endfor %}
 <div class="card kpi"><div class="l">Block prices (manual)</div><div class="v">{{ tr.counts.block_prices }}</div></div></div>
 {% if last %}<div class="card"><b>Last {{ last.action }}</b> {{ last.at|nicedate }} on {{ last.target }}:
-{% if last.action == 'apply' %}created {{ last.created }}{% for m, how in (last.schedules or {}).items() %}<div class="small">{{ m }} tiers: {{ how }}</div>{% endfor %}{% else %}deleted {{ last.deleted }}{% endif %}
+{% if last.action == 'apply' %}created {{ last.created }}{% if last.procedure %}
+<div class="small">Pricing procedure copy of {{ last.procedure.base }} (inactive), rule steps before {{ last.procedure.inserted_before }}:
+{% for a in last.procedure.added or [] %}<div>&#10003; {{ a.rule }}: <code>{{ a.formula }}</code></div>{% endfor %}
+{% for a in last.procedure.skipped or [] %}<div>&ndash; {{ a.rule }}: {{ a.reason }}</div>{% endfor %}</div>{% endif %}{% for m, how in (last.schedules or {}).items() %}<div class="small">{{ m }} tiers: {{ how }}</div>{% endfor %}{% else %}deleted {{ last.deleted }}{% endif %}
 {% for e in last.errors %}<div class="small sev-High">{{ e.source or e.object }}: {{ e.error }}</div>{% endfor %}</div>{% endif %}
 <h2>Discount schedules</h2>
 <div class="tbl"><table><tr><th>CPQ schedule</th><th>Revenue Cloud</th><th>Products</th><th>Tiers (inclusive bounds)</th><th>Notes</th></tr>

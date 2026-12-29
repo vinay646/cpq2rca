@@ -31,7 +31,7 @@ Rollback deletes only what this tool created.</p></div>
 {% if st.key == 'connect' %}{{ btn('resolve', 'Check the org' if st.status != 'Done' else 'Check again') }}{% endif %}
 {% if st.key == 'catalog' %}{{ btn('catalog_plan', 'Plan (read-only)') }} {{ btn('catalog_apply', 'Create in Revenue Cloud', True) }} {{ btn('catalog_rollback', 'Roll back', True) }}{% endif %}
 {% if st.key == 'rules' %}{{ btn('rules_plan', 'Translate (read-only)') }} {{ btn('rules_apply', 'Create in Revenue Cloud', True) }} {{ btn('rules_rollback', 'Roll back', True) }}{% endif %}
-{% if st.key == 'pricing' %}{{ btn('pricing_plan', 'Plan (read-only)') }} {{ btn('pricing_apply', 'Create discount tiers', True) }} {{ btn('pricing_rollback', 'Roll back', True) }}{% endif %}
+{% if st.key == 'pricing' %}{{ btn('pricing_plan', 'Plan (read-only)') }} {{ btn('pricing_apply', 'Create tiers + procedure copy', True) }} {{ btn('pricing_rollback', 'Roll back', True) }}{% endif %}
 {% if st.key == 'reconcile' %}{{ btn('reconcile', 'Reconcile') }}{% endif %}
 </div>{% endif %}{% endif %}
 {% if st.links %}<p class="small">{% for label, target in st.links %}{% if target.startswith('file:') %}<a href="{{ url_for('download', name=name, fname=target[5:]) }}">{{ label }}</a>{% else %}<a href="{{ url_for(target, name=name) }}">{{ label }}</a>{% endif %}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>{% endif %}

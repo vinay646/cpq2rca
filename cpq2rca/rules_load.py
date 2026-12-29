@@ -540,8 +540,10 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
 
 
 def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
-    sets = [s for s in _q(conn, "ExpressionSet", ["Id", "ApiName", "Description", "UsageType"]) or []
-            if (s.get("Description") or "").startswith(MARK)]
+    sets = [s for s in _q(conn, "ExpressionSet", ["Id", "ApiName", "Description", "UsageType",
+                                                  "InterfaceSourceType"]) or []
+            if (s.get("Description") or "").startswith(MARK)
+            and (s.get("InterfaceSourceType") or "Constraint") == "Constraint"]  # not the pricing procedure copy
     deleted, errors = defaultdict(int), []
     for s in sets:
         for v in _q(conn, "ExpressionSetVersion", ["Id", "ExpressionSetId", "IsActive"],

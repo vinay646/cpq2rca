@@ -104,6 +104,49 @@ class FolderConnector(Connector):
         self._save("ExpressionSetVersion", recs)
         return True, ""
 
+    def rest(self, method: str, path: str, body=None):
+        """The few Connect resources the tool uses, against files in the folder (expression sets are kept as
+        _es_<id>.json). POST checks the step graph like the org does: parents exist, formulas name tags."""
+        es = "connect/business-rules/expression-set"
+        path = path.strip("/")
+        if path.startswith("connect/context-definitions/"):
+            return {"developerName": "RLM_SalesTransactionContext", "contextDefinitionVersionList": []}
+        if not path.startswith(es):
+            raise RuntimeError(f"Salesforce API error 404: {path}")
+        rid = path[len(es):].strip("/")
+        f = self.folder / f"_es_{rid}.json"
+        if method == "GET":
+            if not f.exists():
+                raise RuntimeError("Salesforce API error 404: NOT_FOUND")
+            return json.loads(f.read_text())
+        if method == "DELETE":
+            for obj in ("ExpressionSet", "ExpressionSetVersion"):
+                self._save(obj, [r for r in self._safe(obj) if rid not in (r.get("Id"), r.get("ExpressionSetId"))])
+            f.unlink(missing_ok=True)
+            return None
+        if method == "POST":
+            v = body["versions"][0]
+            names = {s["name"] for s in v["steps"]}
+            if len(names) != len(v["steps"]):
+                raise RuntimeError("Salesforce API error 400: duplicate step name")
+            for s in v["steps"]:
+                if s.get("parentStep") and s["parentStep"] not in names:
+                    raise RuntimeError(f"Salesforce API error 400: parent step {s['parentStep']} not found")
+                for p in (s.get("customElement") or {}).get("parameters", []):
+                    if "&#39;" in str(p.get("value")) or "&quot;" in str(p.get("value")):
+                        raise RuntimeError("Salesforce API error 400: Syntax error. Found '&'")
+            if any(r.get("ApiName") == body["apiName"] for r in self._safe("ExpressionSet")):
+                raise RuntimeError("Salesforce API error 400: DUPLICATE_DEVELOPER_NAME")
+            new = f"9QLF{uuid.uuid4().hex[:11]}"
+            self._add("ExpressionSet", {"Id": new, "ApiName": body["apiName"], "Name": body.get("name"),
+                                        "InterfaceSourceType": body.get("interfaceSourceType"),
+                                        "UsageType": body.get("usageType"), "Description": body.get("description")})
+            self._add("ExpressionSetVersion", {"Id": f"9QM{new[3:]}", "ApiName": v.get("apiName"),
+                                               "ExpressionSetId": new, "IsActive": bool(v.get("enabled"))})
+            (self.folder / f"_es_{new}.json").write_text(json.dumps({**body, "id": new}))
+            return {"id": new}
+        raise RuntimeError(f"Salesforce API error 405: {method}")
+
     def invoke_action(self, name: str, inputs: dict) -> tuple[bool, str]:
         self._add("_actions", {"Id": f"act{len(self._safe('_actions')) + 1}", "action": name, **inputs})
         return True, ""

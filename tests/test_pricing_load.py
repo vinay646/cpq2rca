@@ -55,10 +55,11 @@ def test_plan_files(work):
 def test_create_and_rollback(work):
     org = practice_org.create(work)
     conn = FolderConnector(org)
-    before = {f.name: f.read_text() for f in org.glob("*.json")}
+    before = {f.name: json.loads(f.read_text()) for f in org.glob("*.json")}
     catalog_load.apply(conn, Dataset(work), work)
     r = pricing_load.apply(conn, Dataset(work), work)
-    assert r["errors"] == [] and r["created"] == {"PriceAdjustmentTier": 8, "PriceAdjustmentSchedule": 1}
+    assert r["errors"] == [] and r["created"] == {"PriceAdjustmentTier": 8, "PriceAdjustmentSchedule": 1,
+                                                  "PricingProcedure": 1}
     assert r["refreshed"] == list(pricing_load.TABLES.values())
     tiers = json.loads((org / "PriceAdjustmentTier.json").read_text())
     scheds = {s["Id"]: s for s in json.loads((org / "PriceAdjustmentSchedule.json").read_text())}
@@ -69,9 +70,10 @@ def test_create_and_rollback(work):
     again = pricing_load.apply(conn, Dataset(work), work)
     assert "PriceAdjustmentTier" not in again["created"] and "already loaded" in again["errors"][0]["error"]
     rb = pricing_load.rollback(conn, work)
-    assert rb["errors"] == [] and rb["deleted"] == {"PriceAdjustmentTier": 8, "PriceAdjustmentSchedule": 1}
+    assert rb["errors"] == [] and rb["deleted"] == {"PriceAdjustmentTier": 8, "PriceAdjustmentSchedule": 1,
+                                                    "PricingProcedure": 1}
     catalog_load.rollback(conn, work)
-    after = {f.name: f.read_text() for f in org.glob("*.json") if not f.name.startswith("_actions")}
+    after = {f.name: json.loads(f.read_text()) for f in org.glob("*.json") if not f.name.startswith("_actions")}
     changed = {k for k in before if before[k] != after.get(k)}
     assert changed == {"PriceAdjustmentSchedule.json"}  # only the Standard schedule's IsActive flag
 
@@ -79,7 +81,8 @@ def test_create_and_rollback(work):
 def test_needs_catalog_first(work):
     org = practice_org.create(work)
     r = pricing_load.apply(FolderConnector(org), Dataset(work), work)
-    assert not r["created"] and all("load the catalog first" in e["error"] for e in r["errors"])
+    assert "PriceAdjustmentTier" not in r["created"]
+    assert all("load the catalog first" in e["error"] for e in r["errors"])
 
 
 def test_catalog_rollback_removes_tiers(work):
@@ -95,3 +98,63 @@ def test_catalog_rollback_removes_tiers(work):
 def test_cli(work, capsys):
     main(["pricing", "plan", "--out", str(work)])
     assert "2 discount schedule(s), 8 tier record(s)" in capsys.readouterr().out
+
+
+def add_live_like_rule(work):
+    """Like the live org: labels in the field picklists, a formula that sets the line discount."""
+    ext = work / "extract"
+
+    def put(obj, recs):
+        f = ext / f"{obj}.json"
+        f.write_text(json.dumps(json.loads(f.read_text()) + recs))
+    put("SBQQ__PriceRule__c", [{"Id": "a26X1", "Name": "Large customer discount", "SBQQ__Active__c": True,
+                                "SBQQ__TargetObject__c": "Calculator", "SBQQ__ConditionsMet__c": "All",
+                                "SBQQ__EvaluationEvent__c": "On Calculate", "SBQQ__EvaluationOrder__c": 5}])
+    put("SBQQ__PriceCondition__c", [{"Id": "a1XX1", "SBQQ__Rule__c": "a26X1", "SBQQ__Index__c": 1,
+                                     "SBQQ__Object__c": "Quote Line", "SBQQ__Field__c": "Product Code",
+                                     "SBQQ__Operator__c": "equals", "SBQQ__FilterType__c": "Value",
+                                     "SBQQ__Value__c": "LIC-CORE"}])
+    put("SBQQ__PriceAction__c", [{"Id": "a1VX1", "SBQQ__Rule__c": "a26X1", "SBQQ__TargetObject__c": "Quote Line",
+                                  "SBQQ__Field__c": "Discount (%)", "SBQQ__Order__c": 1,
+                                  "SBQQ__Formula__c": "IF(\r\n SBQQ__Quote__r.Employee_Count__c >= 500,\r\n 10,\r\n 5\r\n)"}])
+
+
+def test_procedure_copy_with_price_rules(work):
+    add_live_like_rule(work)
+    (work / "pricing").mkdir(exist_ok=True)
+    (work / "pricing" / "tag_map.json").write_text(json.dumps({"Employee_Count__c": "EmployeeCount"}))
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    r = pricing_load.apply_procedure(conn, Dataset(work), work, "practice")
+    assert r["errors"] == [] and r["base"] == "RLM_DefaultPricingProcedure"
+    added = {a["rule"]: a for a in r["added"]}
+    assert added["Large customer discount"]["formula"] == "IF(EmployeeCount >= 500, 10, 5)"
+    skipped = {s["rule"]: s["reason"] for s in r["skipped"]}
+    assert "Account_Industry__c" in skipped["Education sector discount"]  # no tag for a custom quote field
+    assert "lookup table" in skipped["Regional price uplift"]
+    body = json.loads((org / f"_es_{r['created']['id']}.json").read_text())
+    v = body["versions"][0]
+    assert body["description"].startswith("cpq2rca:") and v["enabled"] is False  # left inactive
+    tops = sorted((s for s in v["steps"] if not s.get("parentStep")), key=lambda s: s["sequenceNumber"])
+    names = [s["name"] for s in tops]
+    grp = added["Large customer discount"]["step"]
+    assert names.index(grp) == names.index("Applymanualdiscountstolineswithoutderivedpricing") - 1
+    flt = next(s for s in v["steps"] if s.get("parentStep") == grp and s["stepType"] == "AdvancedListFilter")
+    assert flt["advancedCondition"]["criteria"][0] == {"operator": "Equals", "sequenceNumber": 1,
+                                                       "sourceFieldName": "ItemProductCode", "value": "'LIC-CORE'",
+                                                       "valueType": "Literal"}
+    assert "&#39;" not in json.dumps(v)  # HTML entities from the GET are decoded before the POST
+    again = pricing_load.apply_procedure(conn, Dataset(work), work)
+    assert "earlier load" in again["errors"][0]["error"]
+    rb = pricing_load.rollback(conn, work)
+    assert rb["errors"] == [] and rb["deleted"]["PricingProcedure"] == 1
+    assert [x["ApiName"] for x in json.loads((org / "ExpressionSet.json").read_text())] == ["RLM_DefaultPricingProcedure"]
+
+
+def test_rule_without_tag_mapping_is_skipped_with_reason(work):
+    add_live_like_rule(work)
+    tr = pricing_load.translate(Dataset(work))
+    it = next(r for r in tr["rules"] if r["rule"] == "Large customer discount")
+    assert it["element"].startswith("Formula Based Pricing")
+    steps, why = pricing_load.build_rule_steps(it, 1, pricing_load._tag_map(work))
+    assert not steps and "Employee_Count__c" in why and "tag_map.json" in why

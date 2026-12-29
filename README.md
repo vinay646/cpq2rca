@@ -312,6 +312,14 @@ cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
   what it sets, where it goes, and a decision-table CSV (lookup-object rows, or the rule's condition row).
   Configurator-time and header-level rules are marked Manual. The tool does not edit the pricing procedure:
   clone the active one, add the elements, simulate, then activate the clone.
+- **Pricing procedure copy:** `apply` also creates `CPQ2RCA_PricingProcedure`, an **inactive** copy of the org's
+  active pricing procedure (the original is never changed). Each price rule that sets a line discount or price
+  becomes a list group (an Advanced List Filter for its conditions + a Formula Based Pricing step writing the
+  pricing tag, e.g. `ItemDiscountPercentage`), inserted before the first manual-discount group so the standard
+  discount step applies it. CPQ fields map to tags (`Product Code` -> `ItemProductCode`, `Discount (%)` ->
+  `ItemDiscountPercentage`, ...); custom fields need an entry in `runs/<run>/pricing/tag_map.json`, e.g.
+  `{"Employee_Count__c": "EmployeeCount"}`. Rules with lookups, summary variables or unmapped fields are reported
+  as manual with the reason. Rollback deletes the copy.
 - **Block prices** are listed for manual rebuild.
 
 Output: `pricing/Pricing_Plan.xlsx`, `pricing/decision_tables/*.csv` and the web **Pricing design** page.

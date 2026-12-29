@@ -41,6 +41,32 @@ LINE_DISCOUNT_FIELDS = {"SBQQ__AdditionalDiscount__c": "AdjustmentPercentage", "
                         "SBQQ__DistributorDiscount__c": "AdjustmentPercentage"}
 EVENT_ORDER = {"Before Calculate": 0, "On Calculate": 1, "After Calculate": 2, "On Initialization": -1}
 # CPQ quote-line fields with a standard sales transaction context tag (others need a custom tag)
+# Some CPQ orgs store field labels in price conditions / actions ("Product Code", "Discount (%)")
+FIELD_ALIASES = {"product code": "SBQQ__ProductCode__c", "discount (%)": "SBQQ__Discount__c",
+                 "discount": "SBQQ__Discount__c", "additional disc.": "SBQQ__AdditionalDiscount__c",
+                 "additional discount": "SBQQ__AdditionalDiscount__c", "additional discount (%)":
+                 "SBQQ__AdditionalDiscount__c", "additional disc. (amt)": "SBQQ__AdditionalDiscountAmount__c",
+                 "discount (amt)": "SBQQ__AdditionalDiscountAmount__c", "quantity": "SBQQ__Quantity__c",
+                 "list unit price": "SBQQ__ListPrice__c", "list price": "SBQQ__ListPrice__c",
+                 "special price": "SBQQ__SpecialPrice__c", "product family": "SBQQ__ProductFamily__c",
+                 "net unit price": "SBQQ__NetPrice__c", "product": "SBQQ__Product__c"}
+
+
+def _field(f):
+    return FIELD_ALIASES.get((f or "").strip().lower(), f)
+
+
+# CPQ field -> Revenue Cloud pricing tag (RLM_SalesTransactionContext tag names, as procedures use them)
+LINE_TAGS = {"SBQQ__ProductCode__c": "ItemProductCode", "SBQQ__Quantity__c": "LineItemQuantity",
+             "SBQQ__ListPrice__c": "ListPrice", "SBQQ__Discount__c": "ItemDiscountPercentage",
+             "SBQQ__AdditionalDiscount__c": "ItemDiscountPercentage",
+             "SBQQ__AdditionalDiscountAmount__c": "ItemDiscountAmount", "SBQQ__NetPrice__c": "NetUnitPrice",
+             "SBQQ__Product__c": "Product"}
+HEADER_TAGS = {}  # quote fields: none map one-to-one by default; add them in pricing/tag_map.json
+CRITERIA_OPS = {"equals": "Equals", "not equals": "NotEquals", "greater than": "GreaterThan", "less than": "LessThan"}
+FORMULA_FUNCS = {"IF", "AND", "OR", "NOT", "MAX", "MIN", "ROUND", "ABS", "ISBLANK", "ISNULL", "CEILING", "FLOOR",
+                 "TRUE", "FALSE", "NULL", "BLANKVALUE", "TEXT", "VALUE"}
+
 TAGS = {"SBQQ__ProductCode__c": "ProductCode", "SBQQ__ProductFamily__c": "ProductFamily (via Product)",
         "SBQQ__Quantity__c": "Quantity", "SBQQ__ListPrice__c": "ListPrice", "SBQQ__NetPrice__c": "NetUnitPrice",
         "SBQQ__SubscriptionTerm__c": "SubscriptionTerm", "SBQQ__StartDate__c": "StartDate",
@@ -140,7 +166,7 @@ def _cond_text(c, svars) -> tuple[str, str]:
                 f"(summary variable {sv.get('Name', '?')}) {op} {val}"), "aggregate"
     if c.get("SBQQ__TestedFormula__c"):
         return f"formula {c['SBQQ__TestedFormula__c']} {op} {val}", "formula"
-    f = c.get("SBQQ__Field__c") or "?"
+    f = _field(c.get("SBQQ__Field__c")) or "?"
     if obj == "Quote":
         return f"quote {f} {op} {val}", "header"
     tag = TAGS.get(f)
@@ -164,7 +190,9 @@ def translate_price_rules(ds) -> list[dict]:
     for r in rules:
         it = {"id": r["Id"], "rule": r.get("Name"), "event": r.get("SBQQ__EvaluationEvent__c") or
               r.get("SBQQ__ConfiguratorEvaluationEvent__c") or "", "order": r.get("SBQQ__EvaluationOrder__c"),
-              "status": "", "element": "", "when": [], "design": [], "notes": [], "table": None}
+              "status": "", "element": "", "when": [], "design": [], "notes": [], "table": None,
+              "logic": r.get("SBQQ__ConditionsMet__c") or "All", "advanced": r.get("SBQQ__AdvancedCondition__c"),
+              "conds": [], "actions": []}
         if not r.get("SBQQ__Active__c"):
             it.update(status="Not migrated", element="-", notes=["Inactive in CPQ"])
             out.append(it)
@@ -175,6 +203,9 @@ def translate_price_rules(ds) -> list[dict]:
             t, k = _cond_text(c, svars)
             it["when"].append(t)
             kinds.add(k)
+            it["conds"].append({"kind": k, "object": c.get("SBQQ__Object__c"), "field": _field(c.get("SBQQ__Field__c")),
+                                "op": (c.get("SBQQ__Operator__c") or "equals").lower(),
+                                "filter": c.get("SBQQ__FilterType__c") or "Value", "value": c.get("SBQQ__Value__c")})
         if r.get("SBQQ__ConditionsMet__c") == "Any" and len(cs) > 1:
             it["notes"].append("Any condition (OR): use one decision-table row per condition")
         elif r.get("SBQQ__ConditionsMet__c") == "Custom":
@@ -192,8 +223,11 @@ def translate_price_rules(ds) -> list[dict]:
             it["notes"].append("A condition tests a CPQ formula: recreate it as a Formula Based Pricing output tag")
         guided = True
         for a in sorted(acts[r["Id"]], key=lambda a: _num(a.get("SBQQ__Order__c")) or 0):
-            f, obj = a.get("SBQQ__Field__c") or "?", a.get("SBQQ__TargetObject__c") or ""
+            f, obj = _field(a.get("SBQQ__Field__c")) or "?", a.get("SBQQ__TargetObject__c") or ""
             val, formula = a.get("SBQQ__Value__c"), a.get("SBQQ__Formula__c")
+            it["actions"].append({"object": obj, "field": f, "value": val, "formula": formula,
+                                  "lookup": bool(a.get("SBQQ__SourceLookupField__c") or r.get("SBQQ__LookupObject__c")),
+                                  "value_field": a.get("SBQQ__ValueField__c")})
             if a.get("SBQQ__SourceLookupField__c") or r.get("SBQQ__LookupObject__c"):
                 lo = r.get("SBQQ__LookupObject__c") or "?"
                 cols = [(q.get("SBQQ__TestedField__c"), q.get("SBQQ__LookupField__c"), q.get("SBQQ__Operator__c"))
@@ -217,6 +251,9 @@ def translate_price_rules(ds) -> list[dict]:
                 it["design"].append(f"Header field {f} = {formula or val}: compute on the transaction header")
                 it["notes"].append("Header-level charge: consider a fee product priced by the procedure instead")
                 guided = False
+            elif f in LINE_DISCOUNT_FIELDS and formula:
+                it["element"] = it["element"] or "Formula Based Pricing (sets the line discount)"
+                it["design"].append(f"{LINE_TAGS.get(f, f)} = {formula}, before the standard manual-discount step")
             elif f in LINE_DISCOUNT_FIELDS and not formula:
                 ttype = LINE_DISCOUNT_FIELDS[f]
                 if kinds <= {"line", "header"} and cs:
@@ -354,13 +391,19 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
             ok, msg = conn.invoke_action("refreshDecisionTable", {"DecisionTableApiName": TABLES[m]})
             (ledger["refreshed"] if ok else ledger["errors"]).append(
                 TABLES[m] if ok else {"object": "DecisionTable", "source": TABLES[m], "error": msg})
+    if hasattr(conn, "rest"):  # the pricing procedure copy with the price rules
+        pr = apply_procedure(conn, ds, run_dir, target_label)
+        ledger["procedure"] = {k: pr.get(k) for k in ("base", "inserted_before", "created", "added", "skipped")}
+        ledger["errors"] += pr["errors"]
+        if pr.get("created"):
+            ledger["created"].append({"object": "PricingProcedure", "id": pr["created"]["id"], "source": COPY_API})
     ledger["created_counts"] = dict(Counter(c["object"] for c in ledger["created"]))
     stem = f"ledger-{ledger['at'].replace(':', '')}"
     n = 1
     while (out / f"{stem}.json").exists():
         stem, n = f"ledger-{ledger['at'].replace(':', '')}-{n}", n + 1
     (out / f"{stem}.json").write_text(json.dumps(ledger, indent=1))
-    result = {k: ledger[k] for k in ("action", "at", "target", "errors", "schedules", "refreshed")}
+    result = {k: ledger.get(k) for k in ("action", "at", "target", "errors", "schedules", "refreshed", "procedure")}
     result["created"] = ledger["created_counts"]
     (out / "last_result.json").write_text(json.dumps(result, indent=1))
     return result
@@ -393,6 +436,11 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
                 ok, msg = conn.invoke_action("refreshDecisionTable", {"DecisionTableApiName": t})
                 if not ok:
                     errors.append({"object": "DecisionTable", "id": t, "error": msg})
+    if hasattr(conn, "rest"):
+        pr = rollback_procedure(conn, run_dir)
+        if pr["deleted"]:
+            deleted["PricingProcedure"] += pr["deleted"]
+        errors += pr["errors"]
     result = {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted), "errors": errors}
     out = Path(run_dir) / "pricing"
     out.mkdir(parents=True, exist_ok=True)
@@ -546,3 +594,212 @@ def _context_summary(c: dict) -> dict:
                 walk(i, node)
     walk(c)
     return {"keys": sorted(c.keys())[:20], "nodes": {k: v for k, v in nodes.items()}}
+
+
+# ------------------------------------------------------------------ price rules -> procedure steps
+def _tag_map(run_dir) -> dict:
+    """CPQ field -> context tag. Defaults plus pricing/tag_map.json (e.g. {"Employee_Count__c": "EmployeeCount"})."""
+    m = {**LINE_TAGS, **HEADER_TAGS}
+    f = Path(run_dir) / "pricing" / "tag_map.json"
+    if f.exists():
+        m.update(json.loads(f.read_text()))
+    return m
+
+
+def _step_name(n: int, rule: str) -> str:
+    import re
+    words = re.findall(r"[A-Za-z0-9]+", rule or "")
+    return (f"CPQ2RCA{n}" + "".join(w.capitalize() for w in words))[:60]
+
+
+def _formula(text: str, tags: dict) -> tuple[str | None, list[str]]:
+    """CPQ formula -> pricing formula: field references become tags; unknown references are returned."""
+    import re
+    unknown = []
+
+    def sub(m):
+        tok = m.group(0)
+        if tok.upper() in FORMULA_FUNCS:
+            return tok.upper()
+        base = tok.split(".")[-1]  # SBQQ__Quote__r.Field__c -> Field__c
+        tag = tags.get(tok) or tags.get(base) or tags.get(_field(base))
+        if not tag:
+            unknown.append(tok)
+            return tok
+        return tag
+    out = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: "\0" + str(len(m.group(0))), text or "")  # keep strings intact
+    strings = re.findall(r"'[^']*'|\"[^\"]*\"", text or "")
+    out = re.sub(r"(?<![\w.])[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*", sub, out)
+    for s in strings:
+        out = re.sub(r"\0\d+", s.replace("\\", "\\\\"), out, count=1)
+    out = " ".join(out.split()).replace("( ", "(").replace(" )", ")")
+    return (None if unknown else out), sorted(set(unknown))
+
+
+def build_rule_steps(it: dict, n: int, tags: dict) -> tuple[list[dict], str]:
+    """One ListGroup (filter + formula) per price rule that sets a line discount or price. Returns (steps, reason)."""
+    if it["status"] in ("Not migrated",) or it.get("element", "").startswith("Product configurator"):
+        return [], "not a quote-pricing rule"
+    acts = [a for a in it["actions"] if a["object"] in ("Quote Line", "") and not a["lookup"]]
+    if not acts or len(acts) != len(it["actions"]):
+        return [], ("uses a lookup table: needs a decision table in Revenue Cloud (CSV in the plan)"
+                    if any(a["lookup"] for a in it["actions"]) else "action is not on the quote line")
+    if it["logic"] == "Custom":
+        return [], "custom condition logic"
+    criteria, missing = [], []
+    for i, c in enumerate(it["conds"], 1):
+        if c["kind"] not in ("line", "header") or c["filter"] != "Value":
+            return [], "a condition tests a summary variable or formula"
+        tag = tags.get(c["field"])
+        op = CRITERIA_OPS.get(c["op"])
+        if not tag:
+            missing.append(c["field"])
+            continue
+        if not op:
+            return [], f"operator '{c['op']}' not supported in a list filter yet"
+        v = c["value"]
+        lit = v if _num(v) is not None else "'" + str(v or "").replace("'", "\\'") + "'"
+        criteria.append({"operator": op, "sequenceNumber": i, "sourceFieldName": tag, "value": lit,
+                         "valueType": "Literal"})
+    params, k = [], 0
+    for a in acts:
+        out = tags.get(a["field"])
+        if not out:
+            missing.append(a["field"])
+            continue
+        if a["formula"]:
+            expr, unknown = _formula(a["formula"], tags)
+            missing += unknown
+        elif a["value"] is not None:
+            expr = str(a["value"]) if _num(a["value"]) is not None else None
+        else:
+            expr = a.get("value_field") and tags.get(_field(a["value_field"]))
+        if not expr:
+            continue
+        params += [{"input": True, "name": f"formula-section-{k}-input", "output": False, "type": "Formula",
+                    "value": expr},
+                   {"input": False, "name": f"formula-section-{k}-output", "output": True, "type": "Parameter",
+                    "value": out}]
+        k += 1
+    if missing:
+        return [], "no Revenue Cloud tag for " + ", ".join(sorted(set(missing))) + " (add it in pricing/tag_map.json)"
+    if not k:
+        return [], "nothing to set"
+    group = _step_name(n, it["rule"])
+    common = {"failedMessageTokenMappings": [], "hasNestedExplainability": False, "noResultMessageTokenMappings": [],
+              "passedMessageTokenMappings": [], "resultIncluded": False, "shouldExposeConditionDetails": False,
+              "shouldExposeExecPathMsgOnly": True, "shouldShowExplExternally": False}
+    steps = [{**common, "name": group, "stepType": "ListGroup", "description": f"cpq2rca: CPQ price rule {it['rule']}"[:255]}]
+    seq = 1
+    if criteria:
+        logic = (" OR " if it["logic"] == "Any" else " AND ").join(str(c["sequenceNumber"]) for c in criteria)
+        steps.append({**common, "name": f"{group}Filter", "parentStep": group, "sequenceNumber": seq,
+                      "stepType": "AdvancedListFilter",
+                      "advancedCondition": {"conditionLogic": logic, "criteria": criteria}})
+        seq += 1
+    params += [{"input": True, "name": "formulaSectionCount", "output": False, "type": "Literal", "value": str(k)},
+               {"input": True, "name": "HideWaterfall", "output": False, "type": "Literal", "value": "false"},
+               {"input": True, "name": "sectionCount", "output": False, "type": "Literal", "value": "0"},
+               {"input": True, "name": "selectedFunction", "output": False, "type": "Literal", "value": "Get"},
+               {"input": True, "name": "IsRealTime", "output": False, "type": "Literal", "value": "false"}]
+    steps.append({**common, "name": f"{group}Formula", "parentStep": group, "sequenceNumber": seq,
+                  "stepType": "BusinessKnowledgeModel", "actionType": "FormulaBasedPricing",
+                  "description": "Formula Based Pricing", "customElement": {"parameters": params}})
+    return steps, ""
+
+
+def _unescape(x):
+    import html
+    if isinstance(x, str):
+        return html.unescape(x)
+    if isinstance(x, list):
+        return [_unescape(i) for i in x]
+    if isinstance(x, dict):
+        return {k: _unescape(v) for k, v in x.items()}
+    return x
+
+
+COPY_API = "CPQ2RCA_PricingProcedure"
+
+
+def copy_payload(base: dict, rule_steps: list[dict]) -> tuple[dict, str]:
+    """POST body for a new pricing procedure: the base procedure's active version plus the rule groups, inserted
+    before the first manual-discount group (they set the line discount it applies). Left inactive."""
+    d = _unescape(base)
+    v = next((x for x in d.get("versions", []) if x.get("enabled")), (d.get("versions") or [None])[0])
+    if not v:
+        raise ValueError("the base procedure has no version")
+    v = {k: val for k, val in v.items() if k not in ("id", "error")}
+    steps = [dict(s) for s in v.get("steps") or []]
+    tops = sorted([s for s in steps if not s.get("parentStep")], key=lambda s: s.get("sequenceNumber", 0))
+    kids = {s.get("parentStep") for s in steps if s.get("actionType") == "ManualDiscount"}
+    anchor = next((s for s in tops if s["name"] in kids or s.get("actionType") == "ManualDiscount"), None)
+    at = anchor["sequenceNumber"] if anchor else (tops[-1]["sequenceNumber"] + 1 if tops else 1)
+    groups = [s for s in rule_steps if not s.get("parentStep")]
+    for s in tops:
+        if s.get("sequenceNumber", 0) >= at:
+            s["sequenceNumber"] += len(groups)
+    for i, g in enumerate(groups):
+        g["sequenceNumber"] = at + i
+    v.update(steps=steps + rule_steps, enabled=False, apiName=f"{COPY_API}_V1", versionNumber=1, rank=1,
+             name="CPQ2RCA Pricing Procedure V1")
+    body = {k: val for k, val in d.items() if k not in ("id", "error", "versions")}
+    body.update(apiName=COPY_API, name="CPQ2RCA Pricing Procedure",
+                description=f"{MARK}pricing copy of {d.get('apiName')}: CPQ price rules added", versions=[v])
+    return body, (anchor or {}).get("name", "(end)")
+
+
+def apply_procedure(conn, ds, run_dir: Path, target_label: str = "") -> dict:
+    """Create the inactive copy of the org's pricing procedure with the CPQ price rules added."""
+    tr = translate(ds)
+    tags = _tag_map(run_dir)
+    res = {"action": "procedure", "at": _now(), "target": target_label, "added": [], "skipped": [], "errors": []}
+    procs = procedures(conn)
+    if any(p["ApiName"] == COPY_API for p in procs):
+        res["errors"].append({"object": "ExpressionSet", "source": COPY_API,
+                              "error": "Already created by an earlier load: roll back to create it again"})
+        return res
+    base = next((p for p in procs if not p["ours"] and p["active_version"]), None)
+    if not base:
+        res["errors"].append({"object": "ExpressionSet", "source": "pricing procedure",
+                              "error": "No active pricing procedure in the org to copy"})
+        return res
+    steps, n = [], 0
+    for it in tr["rules"]:
+        if it["status"] == "Not migrated":
+            continue
+        n += 1
+        st, why = build_rule_steps(it, n, tags)
+        (res["added"] if st else res["skipped"]).append(
+            {"rule": it["rule"], "step": st[0]["name"] if st else "", "reason": why,
+             "formula": next((p["value"] for s in st for p in (s.get("customElement") or {}).get("parameters", [])
+                              if p["name"].endswith("-input") and p["type"] == "Formula"), "")})
+        steps += st
+    try:
+        d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
+        body, anchor = copy_payload(d, steps)
+        res["base"], res["inserted_before"] = base["ApiName"], anchor
+        r = conn.rest("POST", ES_PATH, body)
+        res["created"] = {"id": (r or {}).get("id"), "apiName": COPY_API}
+    except (RuntimeError, ValueError) as e:
+        res["errors"].append({"object": "ExpressionSet", "source": COPY_API, "error": str(e)[:1500]})
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "procedure_result.json").write_text(json.dumps(res, indent=1))
+    return res
+
+
+def rollback_procedure(conn, run_dir: Path) -> dict:
+    deleted, errors = 0, []
+    for p in procedures(conn):
+        if not p["ours"]:
+            continue
+        for v in _q(conn, "ExpressionSetVersion", ["Id", "ExpressionSetId", "IsActive"]) or []:
+            if v.get("ExpressionSetId") == p["Id"] and v.get("IsActive"):
+                conn.update("ExpressionSetVersion", [{"Id": v["Id"], "IsActive": False}])
+        try:
+            conn.rest("DELETE", f"{ES_PATH}/{p['Id']}")
+            deleted += 1
+        except RuntimeError as e:
+            errors.append({"object": "ExpressionSet", "id": p["Id"], "error": str(e)[:500]})
+    return {"deleted": deleted, "errors": errors}

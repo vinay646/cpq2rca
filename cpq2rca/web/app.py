@@ -397,7 +397,8 @@ def create_app(runs_dir="runs", password: str | None = None,
                     "catalog_rollback": "Roll back the catalog (and its product rules)",
                     "rules_plan": "Translate the product rules", "rules_apply": "Create the constraint models",
                     "rules_rollback": "Roll back the constraint models", "pricing_plan": "Plan the pricing",
-                    "pricing_apply": "Create the discount tiers", "pricing_rollback": "Roll back the discount tiers",
+                    "pricing_apply": "Create discount tiers and the pricing procedure copy",
+                    "pricing_rollback": "Roll back the pricing",
                     "reconcile": "Reconcile"}
     WRITES = {"catalog_apply", "catalog_rollback", "rules_apply", "rules_rollback", "pricing_apply",
               "pricing_rollback"}
@@ -551,6 +552,10 @@ def create_app(runs_dir="runs", password: str | None = None,
                         r = pricing_load.apply(conn, Dataset(base), base, t["label"])
                         job["log"].append(f"Created: {r['created']}")
                         job["log"] += [f"{m} tiers: {how}" for m, how in r["schedules"].items()]
+                        pr = r.get("procedure") or {}
+                        job["log"] += [f"Pricing procedure: added {a['rule']}" for a in pr.get("added") or []]
+                        job["log"] += [f"Pricing procedure: manual {a['rule']} ({a['reason']})"
+                                       for a in pr.get("skipped") or []]
                         job["log"] += [f"Refreshed decision table {x}" for x in r["refreshed"]]
                         job["log"] += [f"error: {e['source']}: {e['error']}" for e in r["errors"][:50]]
                     elif action == "pricing_rollback":
