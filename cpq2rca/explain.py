@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import re
 
-from .catalog import BY_NAME, RCA_OBJECT
+from .catalog import BY_NAME, RCA_OBJECT, STANDARD_CPQ_ACTIONS
 from .model import Dataset, field_label, is_custom_field
 
 EFFORT = {"Direct": 2, "Adapt": 6, "Redesign": 16, "Retire": 0.5}
@@ -249,14 +249,14 @@ def explain_product_rules(ds: Dataset) -> list[dict]:
         it["applies_to"] = bundles or (["All quotes"] if scope == "Quote" else ["(not attached to any bundle)"])
         where = f"the configurator for {_join(bundles)}" if scope == "Product" and bundles else \
                 "the quote line editor" if scope == "Quote" else "the configurator"
-        it["when"] = f"Runs in {where}, {PR_EVENTS.get(rule.get('SBQQ__EvaluationEvent__c'), (rule.get('SBQQ__EvaluationEvent__c') or 'always').lower())} (evaluation order {_fmt(_num(rule.get('SBQQ__EvaluationOrder__c'))) or '-'})."
+        it["when"] = f"Runs in {where}, {PR_EVENTS.get(rule.get('SBQQ__EvaluationEvent__c'), (rule.get('SBQQ__EvaluationEvent__c') or 'always').lower())}{' (evaluation order ' + _fmt(_num(rule.get('SBQQ__EvaluationOrder__c'))) + ')' if rule.get('SBQQ__EvaluationOrder__c') is not None else ''}."
 
         ex_parts, svs = [], set()
         for c in conds:
             text, ex = _condition_text(ds, c.get("SBQQ__TestedObject__c"), c.get("SBQQ__TestedField__c"),
                                        c.get("SBQQ__TestedVariable__c"), c.get("SBQQ__Operator__c"),
                                        c.get("SBQQ__FilterValue__c"), c.get("SBQQ__FilterVariable__c"))
-            it["conditions"].append(f"{_fmt(_num(c.get('SBQQ__Index__c')))}. {text}")
+            it["conditions"].append(f"{_fmt(_num(c.get('SBQQ__Index__c'))) or len(it['conditions']) + 1}. {text}")
             ex_parts.append(ex)
             it["fields"].append(c.get("SBQQ__TestedField__c"))
             for v in (c.get("SBQQ__TestedVariable__c"), c.get("SBQQ__FilterVariable__c")):
@@ -327,7 +327,9 @@ def explain_product_rules(ds: Dataset) -> list[dict]:
             score += 3
         if lookup:
             score += 4
-            it["notes"].append(f"Uses lookup object {lookup}; plan a Decision Table or CML table in RCA.")
+            lk = ds.manifest.get("lookup_objects", {}).get(lookup, {})
+            rows = f" ({lk['count']} rows extracted)" if lk.get("status") == "extracted" else " (data not extracted)"
+            it["notes"].append(f"Uses lookup object {lookup}{rows}; plan a Decision Table or CML table in RCA.")
         if typ == "Filter":
             score += 2
             it["rca_target"] = "Product Discovery qualification rules / CML (confirm)"
@@ -358,7 +360,7 @@ def explain_price_rules(ds: Dataset) -> list[dict]:
         lookup = rule.get("SBQQ__LookupObject__c")
 
         it = _item(ds, rule, "SBQQ__PriceRule__c", f"Price Rule - {target}", "Price Rules")
-        order = _fmt(_num(rule.get("SBQQ__EvaluationOrder__c"))) or "-"
+        order = _fmt(_num(rule.get("SBQQ__EvaluationOrder__c"))) or "not set"
         if target == "Configurator":
             it["when"] = f"Runs in the configurator on {(rule.get('SBQQ__ConfiguratorEvaluationEvent__c') or 'Save').lower()} (order {order})."
             if rule.get("SBQQ__Product__c"):
@@ -375,7 +377,7 @@ def explain_price_rules(ds: Dataset) -> list[dict]:
                                        c.get("SBQQ__TestedVariable__c"), c.get("SBQQ__Operator__c"),
                                        c.get("SBQQ__Value__c"), c.get("SBQQ__FilterVariable__c"),
                                        c.get("SBQQ__TestedFormula__c"))
-            it["conditions"].append(f"{_fmt(_num(c.get('SBQQ__Index__c')))}. {text}")
+            it["conditions"].append(f"{_fmt(_num(c.get('SBQQ__Index__c'))) or len(it['conditions']) + 1}. {text}")
             ex_parts.append(ex)
             it["fields"].append(c.get("SBQQ__Field__c"))
             for v in (c.get("SBQQ__TestedVariable__c"), c.get("SBQQ__FilterVariable__c")):
@@ -394,7 +396,7 @@ def explain_price_rules(ds: Dataset) -> list[dict]:
             worked = ""
             if a.get("SBQQ__Formula__c"):
                 formulas += 1
-                src = f"the formula `{a['SBQQ__Formula__c']}`"
+                src = f"the formula `{' '.join(a['SBQQ__Formula__c'].split())}`"
                 worked = _formula_example(a["SBQQ__Formula__c"])
                 it["fields"] += re.findall(r"\b\w+__c\b", a["SBQQ__Formula__c"])
             elif a.get("SBQQ__SourceVariable__c"):
@@ -421,8 +423,10 @@ def explain_price_rules(ds: Dataset) -> list[dict]:
 
         cond_short = _join([c.split(". ", 1)[1] for c in it["conditions"]],
                            "and" if (rule.get("SBQQ__ConditionsMet__c") or "All") == "All" else "or")
-        it["summary"] = (f"When {cond_short}, " if cond_short else "Always ") + \
-            _join([a[0].lower() + a[1:] for a in it["actions"]]) + "."
+        acts_txt = _join([a[0].lower() + a[1:] for a in it["actions"]]) or "nothing happens (the rule has no price actions)"
+        it["summary"] = (f"When {cond_short}, " if cond_short else "Always ") + acts_txt + "."
+        if not acts:
+            it["notes"].append("Price rule has no actions - it has no effect.")
         it["summary"] = it["summary"][0].upper() + it["summary"][1:]
         pick = _satisfying(rule.get("SBQQ__AdvancedCondition__c"), rule.get("SBQQ__ConditionsMet__c"), len(ex_parts))
         cond_ex = _join([ex_parts[i - 1] for i in pick])
@@ -432,7 +436,9 @@ def explain_price_rules(ds: Dataset) -> list[dict]:
         score = 2 + max(0, len(conds) - 2) + formulas * 2 + len(svs) * 2 + max(0, len(acts) - 1)
         if lookup:
             score += 4
-            it["notes"].append(f"Uses lookup object {lookup}: migrate its data to an RCA Decision Table.")
+            lk = ds.manifest.get("lookup_objects", {}).get(lookup, {})
+            rows = f" ({lk['count']} rows extracted)" if lk.get("status") == "extracted" else " (data not extracted)"
+            it["notes"].append(f"Uses lookup object {lookup}{rows}: migrate its data to an RCA Decision Table.")
             it["rca_target"] = "Pricing Procedure element + Decision Table"
         if target == "Configurator":
             score += 2
@@ -479,6 +485,23 @@ def explain_bundles(ds: Dataset) -> list[dict]:
         feats = ds.children("SBQQ__ProductFeature__c", "SBQQ__ConfiguredSKU__c", p["Id"], sort="SBQQ__Number__c")
         opts = ds.children("SBQQ__ProductOption__c", "SBQQ__ConfiguredSKU__c", p["Id"], sort="SBQQ__Number__c")
         if not (feats or opts or p.get("SBQQ__ConfigurationType__c")):
+            continue
+        attrs = ds.children("SBQQ__ConfigurationAttribute__c", "SBQQ__Product__c", p["Id"])
+        if not (feats or opts):
+            it = _item(ds, p, "Product2", "Configurable Product", "Bundles")
+            it["name"] = ds.name(p["Id"])
+            it["applies_to"] = [it["name"]]
+            it["when"] = f"Configuration type '{p.get('SBQQ__ConfigurationType__c')}'."
+            if attrs:
+                it["summary"] = f"Configurable product with {len(attrs)} configuration attribute(s) and no options."
+                it["details"] = [f"Attribute: {a['Name']} -> {field_label(a.get('SBQQ__TargetField__c'))}" for a in attrs]
+                it["rca_target"] = "Product2 + AttributeDefinition / ProductAttributeDefinition"
+                items.append(_finish(it, 3))
+            else:
+                it["summary"] = "Marked as configurable in CPQ but has no features, options or attributes."
+                it["rca_target"] = "Product2 (simple product)"
+                it["notes"].append("Configuration is enabled but there is nothing to configure - migrate as a simple product.")
+                items.append(_finish(it, 1))
             continue
         it = _item(ds, p, "Product2", "Bundle", "Bundles")
         it["name"] = ds.name(p["Id"])
@@ -716,6 +739,17 @@ def explain_qcp(ds: Dataset) -> list[dict]:
 def explain_other(ds: Dataset) -> list[dict]:
     items = []
     for a in ds.get("SBQQ__CustomAction__c"):
+        if a.get("Name") in STANDARD_CPQ_ACTIONS:
+            it = _item(ds, a, "SBQQ__CustomAction__c", "Custom Action (standard CPQ)", "Code & Process")
+            it["summary"] = (f"Standard CPQ line-editor {(a.get('SBQQ__Type__c') or 'action').lower()} installed with the package "
+                             f"({a.get('SBQQ__Location__c') or 'quote'} level).")
+            it["when"] = "On user click in the quote line editor."
+            it["rca_target"] = "Built-in Transaction Line Editor capability (no migration)"
+            it["notes"].append("Standard CPQ action - RCA has built-in equivalents; no migration work.")
+            it = _finish(it, 0)
+            it["approach"], it["effort_hours"] = "Retire", 0
+            items.append(it)
+            continue
         it = _item(ds, a, "SBQQ__CustomAction__c", "Custom Action", "Code & Process")
         it["summary"] = f"{a.get('SBQQ__Type__c')} shown in the {a.get('SBQQ__Location__c')} that users click to run custom behaviour."
         it["when"] = "On user click."

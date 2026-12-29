@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cpq2rca"
-version = "0.1.0"
+version = "0.1.1"
 description = "Salesforce CPQ to Revenue Cloud Advanced migration tool - Phase 1: extract, explain, assess"
 authors = [{ name = "Streamforce Solutions" }]
 requires-python = ">=3.10"

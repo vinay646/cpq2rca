@@ -1,0 +1,30 @@
+[
+  {
+    "Id": "a425g0000000001AAA",
+    "Name": "EMEA-Platform",
+    "Region__c": "EMEA",
+    "Product_Family__c": "Platform",
+    "Uplift_Percent__c": 8
+  },
+  {
+    "Id": "a425g0000000002AAA",
+    "Name": "EMEA-Add-on",
+    "Region__c": "EMEA",
+    "Product_Family__c": "Add-on",
+    "Uplift_Percent__c": 5
+  },
+  {
+    "Id": "a425g0000000003AAA",
+    "Name": "APAC-Platform",
+    "Region__c": "APAC",
+    "Product_Family__c": "Platform",
+    "Uplift_Percent__c": 12
+  },
+  {
+    "Id": "a425g0000000004AAA",
+    "Name": "APAC-Add-on",
+    "Region__c": "APAC",
+    "Product_Family__c": "Add-on",
+    "Uplift_Percent__c": 10
+  }
+]

@@ -96,3 +96,45 @@ def test_web(run):
     assert c.get(f"/run/{d.name}/findings").status_code == 200
     assert c.get(f"/run/{d.name}/download/extract.zip").status_code == 200
     assert c.get("/run/../etc").status_code == 404
+
+
+def test_lookup_tables_extracted(run):
+    d, r = run
+    m = json.loads((d / "extract" / "manifest.json").read_text())
+    assert m["lookup_objects"]["Regional_Uplift__c"]["count"] == 4
+    by = {i["name"]: i for i in r["items"]}
+    assert any("4 rows extracted" in n for n in by["Regional price uplift"]["notes"])
+
+
+def _mini_org(tmp_path, extra):
+    src = tmp_path / "src"
+    src.mkdir()
+    for f in SAMPLE.glob("*.json"):
+        (src / f.name).write_text(f.read_text())
+    for name, recs in extra.items():
+        p = src / f"{name}.json"
+        cur = json.loads(p.read_text()) if p.exists() else []
+        p.write_text(json.dumps(cur + recs))
+    out = tmp_path / "run"
+    extract(FolderConnector(src), out)
+    return analyse(out)
+
+
+def test_real_org_patterns(tmp_path):
+    r = _mini_org(tmp_path, {
+        "SBQQ__CustomAction__c": [
+            {"Id": "a9X000000000001AAA", "Name": "Calculate", "SBQQ__Active__c": True, "SBQQ__Location__c": "Quote",
+             "SBQQ__Type__c": "Button", "SBQQ__DisplayOrder__c": 1, "SBQQ__URLTarget__c": None},
+            {"Id": "a9X000000000002AAA", "Name": "Save", "SBQQ__Active__c": True, "SBQQ__Location__c": "Quote",
+             "SBQQ__Type__c": "Button", "SBQQ__DisplayOrder__c": 2, "SBQQ__URLTarget__c": None}],
+        "SBQQ__Cost__c": [{"Id": "a9Y000000000001AAA", "Name": "COST-1", "SBQQ__Product__c": None,
+                           "SBQQ__UnitCost__c": 5, "SBQQ__Active__c": True}],
+        "SBQQ__ProductOption__c": [{"Id": "a9Z000000000001AAA", "Name": "PO-1", "SBQQ__ConfiguredSKU__c": None,
+                                    "SBQQ__OptionalSKU__c": None, "SBQQ__Feature__c": None}],
+    })
+    std = [i for i in r["items"] if i["type"] == "Custom Action (standard CPQ)"]
+    assert len(std) == 2 and all(i["effort_hours"] == 0 and i["approach"] == "Retire" for i in std)
+    titles = " | ".join(f["title"] for f in r["findings"])
+    assert "2 orphan record(s) with no parent" in titles
+    assert "standard CPQ line-editor actions" in titles
+    assert not any(i["type"] == "Custom Action" for i in r["items"] if i["name"] in ("Calculate", "Save"))

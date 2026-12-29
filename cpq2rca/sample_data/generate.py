@@ -541,6 +541,12 @@ AUTOMATION = {
     "errors": [],
 }
 
+# ------------------------------------------------------------ lookup tables
+for region, fam, pct in [("EMEA", "Platform", 8), ("EMEA", "Add-on", 5), ("APAC", "Platform", 12), ("APAC", "Add-on", 10)]:
+    add("Regional_Uplift__c", Name=f"{region}-{fam}", Region__c=region, Product_Family__c=fam, Uplift_Percent__c=pct)
+for region, code in [("EMEA", "ADD-SBX"), ("APAC", "STO-1TB")]:
+    add("Region_Product_Map__c", Name=f"{region}-{code}", Region__c=region, Product__c=P[code])
+
 # ------------------------------------------------------------------- write out
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
