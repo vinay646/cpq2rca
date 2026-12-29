@@ -247,7 +247,7 @@ def test_web_shows_new_data(run):
     from cpq2rca.web.app import create_app
     d, _, r = run
     c = create_app(d.parent).test_client()
-    page = c.get(f"/run/{d.name}/fields").get_data(as_text=True)
+    page = c.get(f"/run/{d.name}/fields?tab=objects").get_data(as_text=True)
     assert "Twin with" in page and "Deployment_Region__c" in page
     trig = next(i for i in r["items"] if i["name"] == "QuoteLineTrigger")
     assert c.get(f"/run/{d.name}/item/{trig['id']}").status_code == 200

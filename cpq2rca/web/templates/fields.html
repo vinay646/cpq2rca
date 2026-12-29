@@ -1,7 +1,22 @@
 {% extends "base.html" %}{% block title %}Fields{% endblock %}{% block body %}
-<h1>Custom fields referenced by CPQ logic</h1><div class="sub">These must exist in RCA (Quote / QuoteLineItem / context definition) for migrated logic to work.</div>
-<div class="tbl"><table><tr><th>Field</th><th>Label</th><th>Uses</th><th>Referenced by</th></tr>
-{% for f in r.custom_fields %}<tr><td><code>{{ f.field }}</code></td><td>{{ f.label }}</td><td>{{ f.count }}</td><td class="small">{{ f.used_by|join(', ') }}</td></tr>{% endfor %}</table></div>
+<h1>Fields</h1><div class="sub">What RCA requires, the custom fields in the org, and the fields CPQ logic depends on.</div>
+<nav class="tabs">{% for t in tabs %}<a href="{{ url_for('fields', name=name, tab=t.key) }}" class="{{ 'on' if t.key == tab }}">{{ t.label }} <span class="n">{{ t.count }}</span></a>{% endfor %}</nav>
+{% if tab == 'rca' %}
+{% if r.rca_fields and r.rca_fields.rows %}
+<h2>RCA target fields: what is required</h2>
+<div class="sub">Fields Revenue Cloud requires or this migration recommends, and where each value comes from in CPQ.
+Schema: Revenue Cloud {{ r.rca_fields.source.release_label }} (API {{ r.rca_fields.source.api_version }}), Salesforce Labs Revenue Cloud Foundations.</div>
+{% if r.rca_fields.selling_models %}<h3 id="selling-models">Product Selling Models to create</h3>
+<div class="tbl"><table><tr><th>Selling model</th><th>Type</th><th>Pricing term</th><th>Products</th></tr>
+{% for m in r.rca_fields.selling_models %}<tr><td>{{ m.name }}</td><td>{{ m.selling_model_type }}</td><td>{% if m.pricing_term %}{{ m.pricing_term }} {{ m.pricing_term_unit }}{% else %}-{% endif %}</td><td class="small">{{ m.count }}: {{ m.products|join(', ') }}</td></tr>{% endfor %}</table></div>{% endif %}
+<div class="tbl"><table><tr><th>CPQ object</th><th>RCA object</th><th>RCA field</th><th>Importance</th><th>CPQ source / how to fill</th><th>Blank</th></tr>
+{% for x in r.rca_fields.rows if x.importance != 'Optional' %}<tr><td class="small">{{ x.cpq_object }}</td><td>{{ x.rca_object }}</td><td><code>{{ x.field }}</code></td><td>{{ x.importance }}</td><td class="small">{% if x.source %}<code>{{ x.source }}</code> {% endif %}{{ x.note }}</td><td>{{ '' if x.missing is none else x.missing }}</td></tr>{% endfor %}</table></div>
+{% if r.rca_fields.standard_overlaps %}<h3 id="overlaps">Custom fields that match a standard RCA field</h3>
+<div class="tbl"><table><tr><th>Custom field</th><th>Standard RCA field</th><th>Types</th></tr>
+{% for o in r.rca_fields.standard_overlaps %}<tr><td><code>{{ o.object }}.{{ o.field }}</code></td><td><code>{{ o.rca_object }}.{{ o.standard_field }}</code></td><td>{{ o.custom_type }} / {{ o.standard_type }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% endif %}
+
+{% elif tab == 'objects' %}
 {% if r.schema and r.schema.objects %}
 <h2>Custom fields on quote, product and order objects</h2>
 <div class="sub">Fields on CPQ quote objects must be recreated on the RCA object. Twin fields are copied automatically by CPQ; RCA has no such sync.</div>
@@ -9,17 +24,12 @@
 {% if fs %}<div class="tbl"><table><tr><th>Field</th><th>Label</th><th>Type</th><th>Used by CPQ logic</th><th>Twin with</th></tr>
 {% for f in fs %}<tr><td><code>{{ f.name }}</code></td><td>{{ f.label }}</td><td>{{ f.type }}{% if f.formula %} (formula){% endif %}</td><td class="small">{{ f.used_by|join(', ') }}</td><td class="small">{{ f.twins|join(', ') }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% endfor %}{% endif %}
-{% if r.rca_fields and r.rca_fields.rows %}
-<h2>RCA target fields: what is required</h2>
-<div class="sub">Fields Revenue Cloud requires or this migration recommends, and where each value comes from in CPQ.
-Schema: Revenue Cloud {{ r.rca_fields.source.release_label }} (API {{ r.rca_fields.source.api_version }}), Salesforce Labs Revenue Cloud Foundations.</div>
-{% if r.rca_fields.selling_models %}<h3>Product Selling Models to create</h3>
-<div class="tbl"><table><tr><th>Selling model</th><th>Type</th><th>Pricing term</th><th>Products</th></tr>
-{% for m in r.rca_fields.selling_models %}<tr><td>{{ m.name }}</td><td>{{ m.selling_model_type }}</td><td>{% if m.pricing_term %}{{ m.pricing_term }} {{ m.pricing_term_unit }}{% else %}-{% endif %}</td><td class="small">{{ m.count }}: {{ m.products|join(', ') }}</td></tr>{% endfor %}</table></div>{% endif %}
-<div class="tbl"><table><tr><th>CPQ object</th><th>RCA object</th><th>RCA field</th><th>Importance</th><th>CPQ source / how to fill</th><th>Blank</th></tr>
-{% for x in r.rca_fields.rows if x.importance != 'Optional' %}<tr><td class="small">{{ x.cpq_object }}</td><td>{{ x.rca_object }}</td><td><code>{{ x.field }}</code></td><td>{{ x.importance }}</td><td class="small">{% if x.source %}<code>{{ x.source }}</code> {% endif %}{{ x.note }}</td><td>{{ '' if x.missing is none else x.missing }}</td></tr>{% endfor %}</table></div>
-{% if r.rca_fields.standard_overlaps %}<h3>Custom fields that match a standard RCA field</h3>
-<div class="tbl"><table><tr><th>Custom field</th><th>Standard RCA field</th><th>Types</th></tr>
-{% for o in r.rca_fields.standard_overlaps %}<tr><td><code>{{ o.object }}.{{ o.field }}</code></td><td><code>{{ o.rca_object }}.{{ o.standard_field }}</code></td><td>{{ o.custom_type }} / {{ o.standard_type }}</td></tr>{% endfor %}</table></div>{% endif %}
+
+{% else %}
+
+<h2>Custom fields referenced by CPQ logic</h2><div class="sub">These must exist in RCA (Quote / QuoteLineItem / context definition) for migrated logic to work.</div>
+<div class="tbl"><table><tr><th>Field</th><th>Label</th><th>Uses</th><th>Referenced by</th></tr>
+{% for f in r.custom_fields %}<tr><td><code>{{ f.field }}</code></td><td>{{ f.label }}</td><td>{{ f.count }}</td><td class="small">{{ f.used_by|join(', ') }}</td></tr>{% endfor %}</table></div>
+
 {% endif %}
 {% endblock %}

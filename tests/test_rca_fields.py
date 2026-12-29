@@ -174,3 +174,49 @@ def test_home_page_shows_item_count(run, tmp_path):
     html = webapp.create_app(runs).test_client().get("/").get_data(as_text=True)
     assert "built-in method" not in html
     assert f"<td>{r['summary']['items']}</td>" in html
+
+
+def test_nice_date():
+    from cpq2rca.web.app import nice_date
+
+    assert nice_date("2026-12-29T06:43:31+00:00") == "29 Dec 2026, 06:43 UTC"
+    assert nice_date("2026-03-05T18:07:00") == "5 Mar 2026, 18:07"
+    assert nice_date("not a date") == "not a date" and nice_date(None) == ""
+
+
+def test_dashboard_readiness_and_field_tabs(run, tmp_path):
+    from cpq2rca.web import app as webapp
+
+    d, r = run
+    runs = tmp_path / "runs"
+    shutil.copytree(d, runs / "demo")
+    c = webapp.create_app(runs).test_client()
+    home = c.get("/").get_data(as_text=True)
+    assert "T06:" not in home and " UTC" in home  # friendly date, not ISO
+    dash = c.get("/run/demo").get_data(as_text=True)
+    assert "RCA readiness" in dash and "Selling models to create" in dash and "Term Annual" in dash
+    assert "/run/demo/fields?tab=rca" in dash
+    rca = c.get("/run/demo/fields").get_data(as_text=True)  # first tab by default
+    assert 'class="on">RCA target fields' in rca and "ProductRelationshipTypeId" in rca
+    assert "Twin fields" not in rca
+    objs = c.get("/run/demo/fields?tab=objects").get_data(as_text=True)
+    assert "Custom fields on quote, product and order objects" in objs and "ProductRelationshipTypeId" not in objs
+    logic = c.get("/run/demo/fields?tab=logic").get_data(as_text=True)
+    assert "Custom fields referenced by CPQ logic" in logic
+    assert c.get("/run/demo/fields?tab=bogus").status_code == 200
+
+
+def test_dashboard_without_rca_fields(run, tmp_path):
+    """Runs analysed by an older version have no rca_fields: no box, no RCA tab."""
+    from cpq2rca.web import app as webapp
+
+    d, r = run
+    runs = tmp_path / "runs"
+    shutil.copytree(d, runs / "old")
+    a = json.loads((runs / "old" / "analysis.json").read_text())
+    a.pop("rca_fields")
+    (runs / "old" / "analysis.json").write_text(json.dumps(a))
+    c = webapp.create_app(runs).test_client()
+    assert "RCA readiness" not in c.get("/run/old").get_data(as_text=True)
+    page = c.get("/run/old/fields").get_data(as_text=True)
+    assert "RCA target fields" not in page and 'class="on">Custom &amp; twin fields' in page
