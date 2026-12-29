@@ -83,8 +83,9 @@ def findings(ds: Dataset, items: list[dict]) -> list[dict]:
 
     inactive = [it for it in items if not it["active"]]
     if inactive:
-        out.append(_finding("Low", "Hygiene", f"{len(inactive)} inactive rule(s) / record(s)",
-                            "Inactive configuration usually does not need migrating.",
+        out.append(_finding("Low", "Hygiene", f"{len(inactive)} inactive or draft rule(s) / record(s)",
+                            "Configuration that is switched off, or still in Draft status (e.g. quote terms that are "
+                            "not approved), usually does not need migrating.",
                             [f"{i['type']}: {i['name']}" for i in inactive], "Confirm and exclude from scope."))
 
     # evaluation-order collisions

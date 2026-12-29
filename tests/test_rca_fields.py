@@ -220,3 +220,28 @@ def test_dashboard_without_rca_fields(run, tmp_path):
     assert "RCA readiness" not in c.get("/run/old").get_data(as_text=True)
     page = c.get("/run/old/fields").get_data(as_text=True)
     assert "RCA target fields" not in page and 'class="on">Custom &amp; twin fields' in page
+
+
+def test_orphans_not_counted_as_missing_values(tmp_path):
+    """Records with a blank required parent are reported as orphans only, not twice."""
+    src = tmp_path / "src"
+    shutil.copytree(SAMPLE, src)
+    costs = json.loads((src / "SBQQ__Cost__c.json").read_text())
+    for c in costs:
+        c["SBQQ__Product__c"] = None  # every cost lost its product
+    (src / "SBQQ__Cost__c.json").write_text(json.dumps(costs))
+    run = tmp_path / "run"
+    extract(FolderConnector(src), run)
+    r = analyse(run)
+    assert finding(r, "orphan record(s)")
+    missing = finding(r, "value(s) missing")
+    assert missing is None or not any("CostBookEntry" in x for x in missing["refs"])
+    row = next(x for x in r["rca_fields"]["rows"] if (x["rca_object"], x["field"]) == ("CostBookEntry", "ProductId"))
+    assert row["orphans_excluded"] == len(costs) and row["records"] == 0
+
+
+def test_draft_quote_term_wording(run):
+    _, r = run
+    qt = next(i for i in r["items"] if i["name"] == "QT-0003")  # Draft in the sample
+    assert qt["approach"] == "Retire" and "not printed in quote documents until it is approved" in qt["summary"]
+    assert finding(r, "inactive or draft rule(s)")
