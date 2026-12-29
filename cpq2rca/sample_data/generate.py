@@ -445,10 +445,10 @@ add("sbaa__ApprovalCondition__c", Name="Margin", sbaa__ApprovalRule__c=ar,
 
 # ------------------------------------------------------------ search filters
 partner_action = next(r["Id"] for r in DATA["SBQQ__CustomAction__c"] if r["Name"] == "Apply Partner Discount")
-add("SBQQ__SearchFilter__c", Name="Active products only", SBQQ__Active__c=True, SBQQ__Action__c=None,
+add("SBQQ__SearchFilter__c", Name="Active products only", SBQQ__Action__c=None,
     SBQQ__TargetObject__c="Product2", SBQQ__TargetField__c="IsActive", SBQQ__Operator__c="equals",
     SBQQ__FilterValue__c="true", SBQQ__Hidden__c=True, SBQQ__DisplayOrder__c=10)
-add("SBQQ__SearchFilter__c", Name="Partner-eligible products", SBQQ__Active__c=True,
+add("SBQQ__SearchFilter__c", Name="Partner-eligible products",
     SBQQ__Action__c=partner_action, SBQQ__TargetObject__c="Product2",
     SBQQ__TargetField__c="Partner_Tier__c", SBQQ__Operator__c="not equals", SBQQ__FilterValue__c="None",
     SBQQ__Hidden__c=False, SBQQ__DisplayOrder__c=20)

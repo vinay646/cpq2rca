@@ -225,7 +225,8 @@ CATALOG: list[ObjectSpec] = [
        optional=True, rca_target="(part of approval process)"),
     # ------------------------------------------- Search, terms, translations
     _o("SBQQ__SearchFilter__c", "Search Filter", "Code & Process",
-       ["SBQQ__Active__c", "SBQQ__Action__c", "SBQQ__TargetObject__c", "SBQQ__TargetField__c",
+       # No Active field: search filters are always on (confirmed on a live org).
+       ["SBQQ__Action__c", "SBQQ__TargetObject__c", "SBQQ__TargetField__c",
         "SBQQ__Operator__c", "SBQQ__FilterValue__c", "SBQQ__Hidden__c", "SBQQ__DisplayOrder__c"],
        {"SBQQ__Action__c": "SBQQ__CustomAction__c"},
        rca_target="Product Discovery catalog filter / search (confirm)"),
@@ -245,10 +246,9 @@ CATALOG: list[ObjectSpec] = [
     _o("SBQQ__Localization__c", "Localization (translation)", "Catalog",
        ["SBQQ__Language__c", "SBQQ__Label__c", "SBQQ__APIName__c", "SBQQ__Text__c",
         "SBQQ__Product__c", "SBQQ__ProductFeature__c", "SBQQ__ProductOption__c",
-        "SBQQ__ProductRule__c", "SBQQ__QuoteTemplate__c", "SBQQ__TemplateContent__c"],
+        "SBQQ__QuoteTemplate__c", "SBQQ__TemplateContent__c"],
        {"SBQQ__Product__c": "Product2", "SBQQ__ProductFeature__c": "SBQQ__ProductFeature__c",
         "SBQQ__ProductOption__c": "SBQQ__ProductOption__c",
-        "SBQQ__ProductRule__c": "SBQQ__ProductRule__c",
         "SBQQ__QuoteTemplate__c": "SBQQ__QuoteTemplate__c",
         "SBQQ__TemplateContent__c": "SBQQ__TemplateContent__c"},
        rca_target="Translation Workbench / RCA product and attribute translations (confirm)"),

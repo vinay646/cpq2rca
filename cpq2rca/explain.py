@@ -869,7 +869,7 @@ def explain_localizations(ds: Dataset) -> list[dict]:
         by_lang.setdefault(r.get("SBQQ__Language__c") or "(no language)", []).append(r)
     items = []
     kinds = (("SBQQ__Product__c", "products"), ("SBQQ__ProductFeature__c", "features"),
-             ("SBQQ__ProductOption__c", "options"), ("SBQQ__ProductRule__c", "product rule messages"),
+             ("SBQQ__ProductOption__c", "options"),
              ("SBQQ__QuoteTemplate__c", "quote templates"), ("SBQQ__TemplateContent__c", "template content"))
     for lang, recs in sorted(by_lang.items()):
         rec = {"Id": f"localization-{lang}", "Name": f"Translations: {lang}"}
