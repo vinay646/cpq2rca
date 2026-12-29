@@ -14,8 +14,11 @@ Translated automatically:
   Option constraint, Dependency     constraint(b[B] > 0 -> a[A] > 0, "...")
   Validation rule                   constraint(!(conditions), "<error message>")
   Alert rule                        message(conditions, "<message>", "Warning")
-  Selection rule, Add / Enable & Add       require(conditions, rel[T] == <qty>)
+  Selection rule, Add / Enable & Add / Show & Add   require(conditions, rel[T] == <qty>)
   Selection rule, Remove / Disable & Remove / Hide & Remove   exclude(conditions, rel[T])
+  Selection rule, Hide / Disable          rule(conditions, "hide"|"disable", "relation", rel, "type", T)
+  Selection rule, Show / Enable (and the visibility part of Enable & Add / Show & Add)
+                                          rule(!(conditions), "hide"|"disable", ...)
 Conditions translated: option product code (equals / not equals), option quantity of that
 product, and summary variables that sum or count option quantity filtered by product code.
 
@@ -248,17 +251,28 @@ def translate_rule(rule: dict, conds: list, actions: list, b: Bundle, svars: dic
                                     f"action '{a.get('SBQQ__Type__c')}' has no product (uses a filter or lookup)")
                 continue
             r, ty, o = rels[0]
-            if t in ("add", "enable & add"):
+            neg = "false" if cond == "true" else f"!({cond})"
+
+            def vis(when, how):  # [Dev guide: cml-hide-disable-rule]
+                res["cml"].append(f'rule({when}, "{how}", "relation", "{r}", "type", "{ty}");')
+            if t in ("add", "enable & add", "show & add"):
                 q = _num(o.get("SBQQ__Quantity__c")) or 1
                 res["cml"].append(f"require({cond}, {r}[{ty}] == {q}, {_str(rule.get('Name') or '')});")
+                if t == "enable & add":
+                    vis(neg, "disable")
+                elif t == "show & add":
+                    vis(neg, "hide")
+            elif t in ("hide", "disable"):
+                vis(cond, t)
+            elif t in ("show", "enable"):
+                vis(neg, "hide" if t == "show" else "disable")
             elif t in ("remove", "disable & remove", "hide & remove"):
                 res["cml"].append(f"exclude({cond}, {r}[{ty}]);")
                 if f"{r}[{ty}]" in cond:
                     res["notes"].append(f"the rule removes {ty}, the product its condition tests: in Revenue Cloud "
                                         f"this means {ty} can never be chosen in this bundle - check that is intended")
             else:
-                res["notes"].append(f"action '{a.get('SBQQ__Type__c')}' (show / hide / enable / disable without "
-                                    "remove): set it in Constraint Builder")
+                res["notes"].append(f"action '{a.get('SBQQ__Type__c')}' has no constraint-model equivalent")
     else:
         res.update(status="Manual", notes=[f"rule type '{kind}'"])
         return res

@@ -214,3 +214,21 @@ def test_attribute_failure_does_not_block_products(work):
     r = catalog_load.apply(NoClasses(org), Dataset(work), work)
     codes = {p["ProductCode"] for p in json.loads((org / "Product2.json").read_text())}
     assert "BND-ENT" in codes and any("without its attributes" in e["error"] for e in r["errors"])
+
+
+def test_show_hide_enable_disable(work):
+    add_attribute_rules(work)
+    f = work / "extract" / "SBQQ__ProductAction__c.json"
+    acts = json.loads(f.read_text())
+    a = next(x for x in acts if x["Id"] == "a1ZX1")
+    out = {}
+    for kind in ("Hide", "Show", "Disable", "Enable", "Enable & Add"):
+        a["SBQQ__Type__c"] = kind
+        f.write_text(json.dumps(acts))
+        out[kind] = by_source(rules_load.translate(Dataset(work)))["Product rule Migration needs premium support"]
+    c = "Data_Migration_Required == true"
+    assert out["Hide"]["cml"] == [f'rule({c}, "hide", "relation", "sup_prem", "type", "SUPPREM");']
+    assert out["Show"]["cml"] == [f'rule(!({c}), "hide", "relation", "sup_prem", "type", "SUPPREM");']
+    assert out["Disable"]["cml"] == [f'rule({c}, "disable", "relation", "sup_prem", "type", "SUPPREM");']
+    assert out["Enable"]["cml"] == [f'rule(!({c}), "disable", "relation", "sup_prem", "type", "SUPPREM");']
+    assert len(out["Enable & Add"]["cml"]) == 2 and out["Enable & Add"]["status"] == "Translated"
