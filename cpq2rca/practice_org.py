@@ -74,6 +74,53 @@ def create(run_dir: Path) -> Path:
     for obj, recs in data.items():
         (d / f"{obj}.json").write_text(json.dumps(recs, indent=1))
     (d / "_fields.json").write_text(json.dumps(fields))
+    _seed_pricing_procedure(d)
     (d / "_org.json").write_text(json.dumps({"org_id": "00DPRACTICE", "org_name": "Practice Revenue Cloud org",
                                              "edition": "Practice (offline)", "is_sandbox": True}))
     return d
+
+
+def _seed_pricing_procedure(d: Path) -> None:
+    """A small stand-in for the org's default pricing procedure (same shape as Salesforce's, fewer steps)."""
+    sid = "9QLPRACTICE0001"
+
+    def step(name, seq, typ, parent=None, action=None, params=None, crit=None):
+        s = {"name": name, "sequenceNumber": seq, "stepType": typ, "failedMessageTokenMappings": [],
+             "passedMessageTokenMappings": [], "noResultMessageTokenMappings": [], "resultIncluded": False}
+        if parent:
+            s["parentStep"] = parent
+        if action:
+            s["actionType"] = action
+            s["customElement"] = {"parameters": params or []}
+        if crit:
+            s["advancedCondition"] = {"conditionLogic": "1", "criteria": crit}
+        return s
+    steps = [
+        step("Mapcontexttagstocommonpricingvariables", 1, "BusinessKnowledgeModel", action="PricingSettings"),
+        step("Getbasepricesfrompricebook", 2, "BusinessKnowledgeModel", action="ListPrice"),
+        step("Applymanualdiscountstolineswithoutderivedpricing", 3, "ListGroup"),
+        step("Filterlineswithoutderivedpricingandwithdiscount", 1, "AdvancedListFilter",
+             parent="Applymanualdiscountstolineswithoutderivedpricing",
+             crit=[{"operator": "NotEquals", "sequenceNumber": 1, "sourceFieldName": "ItemPricingSource",
+                    "value": "&#39;LastTransaction&#39;", "valueType": "Literal"}]),
+        step("Calculatenetunitanditemnettotalpricesaftermanualdiscount", 2, "BusinessKnowledgeModel",
+             parent="Applymanualdiscountstolineswithoutderivedpricing", action="ManualDiscount",
+             params=[{"input": True, "name": "AdjustmentValue", "output": False, "type": "Parameter",
+                      "value": "ItemDiscountPercentage"}]),
+        step("Calculatetotalamountbyaddingitemnettotalpricesofallthelines", 4, "BusinessKnowledgeModel",
+             action="GroupingAndAggregatePricing"),
+    ]
+    body = {"id": sid, "apiName": "RLM_DefaultPricingProcedure", "name": "RLM Revenue Management Default Pricing "
+            "Procedure", "interfaceSourceType": "PricingProcedure", "usageType": "DefaultPricing",
+            "contextDefinitions": [{"id": "11OPRACTICE0001", "name": "RLM_SalesTransactionContext"}],
+            "versions": [{"id": "9QMPRACTICE0001", "apiName": "RLM_DefaultPricingProcedure_V1", "enabled": True,
+                          "rank": 1, "versionNumber": 1, "steps": steps, "variables": []}]}
+    (d / f"_es_{sid}.json").write_text(json.dumps(body))
+    for obj, rec in (("ExpressionSet", {"Id": sid, "ApiName": "RLM_DefaultPricingProcedure",
+                                        "Name": body["name"], "InterfaceSourceType": "PricingProcedure",
+                                        "UsageType": "DefaultPricing", "Description": ""}),
+                     ("ExpressionSetVersion", {"Id": "9QMPRACTICE0001", "ApiName": "RLM_DefaultPricingProcedure_V1",
+                                               "ExpressionSetId": sid, "IsActive": True})):
+        f = d / f"{obj}.json"
+        recs = json.loads(f.read_text()) if f.exists() else []
+        f.write_text(json.dumps(recs + [rec]))

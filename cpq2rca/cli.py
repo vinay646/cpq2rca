@@ -210,6 +210,14 @@ def main(argv=None):
                 r = pricing_load.apply(conn, Dataset(out), out, args.target)
                 print(f"Pricing apply: created {r['created']} | schedules {r['schedules']} | refreshed "
                       f"{r['refreshed']} | errors {len(r['errors'])}")
+                pr = r.get("procedure") or {}
+                if pr:
+                    print(f"  procedure copy of {pr.get('base')} (inactive), rules inserted before "
+                          f"{pr.get('inserted_before')}: {pr.get('created')}")
+                    for i, a in enumerate(pr.get("added") or [], 1):  # no names or values in logs
+                        print(f"  added rule {i}: formula {re.sub(r'[0-9.]+', 'N', a['formula'])}")
+                    for i, a in enumerate(pr.get("skipped") or [], 1):
+                        print(f"  skipped rule {i}: {re.sub(chr(39) + '[^' + chr(39) + ']*' + chr(39), 'X', a['reason'])}")
             else:
                 r = pricing_load.rollback(conn, out, args.target)
                 print(f"Pricing rollback: deleted {r['deleted']} | errors {len(r['errors'])}")

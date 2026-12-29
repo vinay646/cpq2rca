@@ -185,7 +185,8 @@ def test_click_through_steps_in_the_web_app(run_dir, tmp_path):
     assert act("rules_plan")["status"] == "done"
     j = act("rules_apply", confirm="yes")
     assert j["status"] == "done" and "'Active models': 2" in j["log"][0], j
-    assert len(json.loads((runs / "demo" / "practice_org" / "ExpressionSet.json").read_text())) == 2
+    assert len([x for x in json.loads((runs / "demo" / "practice_org" / "ExpressionSet.json").read_text())
+                if x.get("UsageType") == "Constraint"]) == 2
     assert act("pricing_plan")["status"] == "done"
     j = act("pricing_apply", confirm="yes")
     assert j["status"] == "done" and "'PriceAdjustmentTier': 8" in j["log"][0], j

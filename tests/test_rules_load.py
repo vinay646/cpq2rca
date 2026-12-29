@@ -61,7 +61,7 @@ def test_create_and_rollback_on_practice_org(work, capsys):
     assert (work / "rules" / "CPQ_BNDENT_BNDPRO.cml").exists()
     r = rules_load.apply(FolderConnector(org), Dataset(work), work)
     assert r["errors"] == [] and r["created"]["Active models"] == 2
-    sets = json.loads((org / "ExpressionSet.json").read_text())
+    sets = [x for x in json.loads((org / "ExpressionSet.json").read_text()) if x.get("UsageType") == "Constraint"]
     assert {s["ApiName"] for s in sets} == {"CPQ_BNDENT_BNDPRO", "CPQ_BNDEDGE"}
     assert all(s["Description"].startswith("cpq2rca:") and s["UsageType"] == "Constraint" for s in sets)
     esc = json.loads((org / "ExpressionSetConstraintObj.json").read_text())
@@ -76,7 +76,8 @@ def test_create_and_rollback_on_practice_org(work, capsys):
     rb = rules_load.rollback(FolderConnector(org), work)
     assert rb["errors"] == [] and rb["deleted"]["ExpressionSet"] == 2
     for f in ("ExpressionSet", "ExpressionSetConstraintObj", "ExpressionSetVersion", "ExpressionSetDefinitionVersion"):
-        assert json.loads((org / f"{f}.json").read_text()) == [], f
+        left = [x for x in json.loads((org / f"{f}.json").read_text()) if "PRACTICE" not in x["Id"]]
+        assert left == [], f  # only the org's own pricing procedure stays
 
 
 def test_catalog_rollback_removes_rules_first(work):
@@ -187,8 +188,9 @@ def test_attributes_created_and_rolled_back(work):
     rb = catalog_load.rollback(FolderConnector(org), work)
     assert rb["errors"] == []
     for o in ("Product2", "ProductClassification", "ProductClassificationAttr", "AttributeDefinition",
-              "AttributePicklist", "AttributePicklistValue", "ExpressionSet"):
+              "AttributePicklist", "AttributePicklistValue"):
         assert load(o) == [], o
+    assert [x["ApiName"] for x in load("ExpressionSet")] == ["RLM_DefaultPricingProcedure"]
 
 
 def test_existing_attribute_is_reused_not_deleted(work):
