@@ -21,4 +21,5 @@ include = ["cpq2rca*"]
 
 [tool.setuptools.package-data]
 cpq2rca = ["web/templates/*.html", "web/static/*", "report/logo.png",
-           "sample_data/generate.py", "sample_data/northwind/*.json"]
+           "sample_data/generate.py", "sample_data/northwind/*.json",
+           "knowledge/rca_schema.json", "knowledge/NOTICE"]

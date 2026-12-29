@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 import networkx as nx
 
 from .catalog import BY_NAME, CATEGORY_ORDER, RCA_OBJECT, REQUIRED_PARENTS, SCHEMA_OBJECTS, TWIN_PAIRS
+from . import rca_fields
 from .model import Dataset, field_label
 
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}
@@ -122,6 +123,7 @@ def findings(ds: Dataset, items: list[dict]) -> list[dict]:
     out.extend(_transaction_findings(ds))
     out.extend(_automation_findings(ds, items))
     out.extend(_schema_findings(ds, items))
+    out.extend(_rca_field_findings(ds))
 
     for obj, meta in ds.manifest["objects"].items():
         if meta.get("missing_fields"):
@@ -267,6 +269,67 @@ def _schema_findings(ds: Dataset, items: list[dict]) -> list[dict]:
         out.append(_finding("Low", "Data model", f"{len(bad)} twin field pair(s) with different field types",
                             "CPQ only syncs twin fields of compatible types, so these values may not be copied today.",
                             [f"{t['field']}: {t['from']} ({t['from_type']}) -> {t['to']} ({t['to_type']})" for t in bad]))
+    return out
+
+
+def _rca_object_of(obj: str) -> str:
+    return RCA_OBJECT.get(obj, obj).split(" ")[0]
+
+
+def rca_target_fields(ds: Dataset) -> dict:
+    """Required / recommended fields on the RCA objects the CPQ data moves to,
+    where each value comes from, and the selling models the products need."""
+    rows = rca_fields.field_requirements(ds)
+    return {
+        "source": rca_fields.source_info(),
+        "rows": rows,
+        "counts": dict(rca_fields.summary_counts(rows)),
+        "selling_models": rca_fields.selling_models(ds),
+        "standard_overlaps": rca_fields.standard_overlaps(
+            {o: fs for o, fs in ds.schema.items() if o in SCHEMA_OBJECTS}, _rca_object_of),
+    }
+
+
+def _rca_field_findings(ds: Dataset) -> list[dict]:
+    inv = rca_target_fields(ds)
+    rel = f"Revenue Cloud {inv['source'].get('release_label') or ''} schema".replace("  ", " ")
+    out = []
+    gaps = [r for r in inv["rows"] if r["missing"]]
+    if gaps:
+        req = [r for r in gaps if r["importance"] == "Required"]
+        out.append(_finding(
+            "High" if req else "Medium", "Data model",
+            f"{sum(r['missing'] for r in gaps)} value(s) missing for {len(gaps)} RCA field(s) the migration needs",
+            f"These CPQ records have no value in the field that fills a required or recommended field in the "
+            f"{rel}. They cannot be loaded as they are.",
+            [f"{r['rca_object']}.{r['field']} ({r['importance'].lower()}) from {r['cpq_object']}.{r['source']}: "
+             f"{r['missing']} of {r['records']} record(s) blank" for r in gaps],
+            "Fill the values in CPQ before extraction, or agree a default in the Phase 2 mapping."))
+    derive = [r for r in inv["rows"] if r["status"] in ("Derive", "Gap") and r["importance"].startswith(("Required", "Recommended"))]
+    if derive:
+        out.append(_finding(
+            "Medium", "Data model", f"{len(derive)} required or recommended RCA field(s) have no CPQ equivalent",
+            f"The {rel} needs these values but CPQ does not store them. Each must be derived or created "
+            "during the migration.",
+            [f"{r['rca_object']}.{r['field']} ({r['importance'].lower()}): {r['note']}" for r in derive],
+            "Agree the rule for each value in the Phase 2 mapping workbook."))
+    psm = inv["selling_models"]
+    if psm:
+        out.append(_finding(
+            "Medium", "Pricing", f"{len(psm)} Product Selling Model(s) to create",
+            "Every RCA price book entry and selling-model option carries a Product Selling Model, and the model on a "
+            "price book entry cannot be changed after it is created. Derived from CPQ subscription settings.",
+            [f"{m['name']} ({m['selling_model_type']}): {m['count']} product(s)" for m in psm],
+            "Confirm the models, then load them before products' selling-model options and price book entries."))
+    ov = inv["standard_overlaps"]
+    if ov:
+        out.append(_finding(
+            "Low", "Data model", f"{len(ov)} custom field(s) match a standard RCA field",
+            "RCA already has a standard field with the same name or label on the target object. Mapping to it "
+            "avoids recreating (and maintaining) a custom field.",
+            [f"{o['object']}.{o['field']} -> {o['rca_object']}.{o['standard_field']} ({o['standard_type']})"
+             for o in ov],
+            "Check each pair means the same thing; if so, map to the standard field."))
     return out
 
 

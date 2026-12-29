@@ -133,6 +133,21 @@ def write_inventory(result: dict, path: str | Path, logo=None) -> Path:
                [(t["field"], t["label"], t["from"], t["to"], t["from_type"], t["to_type"],
                  "Yes" if t["type_match"] else "No") for t in schema.get("twins", [])],
                [32, 26, 24, 24, 12, 12, 10])
+    rca = result.get("rca_fields") or {}
+    if rca.get("rows"):
+        _sheet(wb, "RCA Target Fields", ["CPQ object", "RCA object", "RCA field", "Label", "Type", "Importance",
+                                         "CPQ source", "How to fill", "Status", "Records", "Blank in CPQ",
+                                         "Allowed values", "Description"],
+               [(r["cpq_object"], r["rca_object"], r["field"], r["label"], r["type"], r["importance"], r["source"],
+                 r["note"], r["status"], r["records"], "" if r["missing"] is None else r["missing"],
+                 ", ".join(r["values"]), r["description"]) for r in rca["rows"]],
+               [24, 24, 26, 22, 10, 16, 30, 50, 9, 9, 9, 30, 60])
+        if rca.get("selling_models"):
+            _sheet(wb, "Selling Models", ["Selling model", "Type", "Pricing term", "Pricing term unit", "Products",
+                                          "Product codes"],
+                   [(m["name"], m["selling_model_type"], m["pricing_term"] or "", m["pricing_term_unit"] or "",
+                     m["count"], ", ".join(m["products"])) for m in rca["selling_models"]],
+                   [22, 14, 12, 16, 10, 80])
     segs = s.get("transaction_segments") or {}
     _sheet(wb, "Record Counts", ["CPQ object", "API name", "Records", "Suggested RCA target"],
            [(BY_NAME[o].label if o in BY_NAME else o, o, c, BY_NAME[o].rca_target if o in BY_NAME else "")

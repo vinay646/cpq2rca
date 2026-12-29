@@ -342,7 +342,42 @@ def write_configuration_document(result: dict, path: str | Path, logo=None) -> P
                    [(t["field"], t["from"], t["to"],
                      t["from_type"] if t["type_match"] else f"{t['from_type']} -> {t['to_type']} (mismatch)")
                     for t in schema["twins"]], widths=[4.5, 4, 4.5, 4], font=8.5)
-    doc.add_heading(f"Appendix {'C' if schema.get('objects') else 'B'}. Extracted record inventory", level=1)
+    letters = iter("BCDEFG" if schema.get("objects") else "CDEFG")
+    if schema.get("objects"):
+        next(letters)
+    rca = result.get("rca_fields") or {}
+    if rca.get("rows"):
+        src = rca.get("source") or {}
+        doc.add_page_break()
+        doc.add_heading(f"Appendix {next(letters)}. RCA target fields: what is required", level=1)
+        doc.add_paragraph(
+            "For each RCA object the CPQ data moves to: the fields Revenue Cloud requires, the fields this migration "
+            "recommends setting, and where each value comes from in CPQ. Set once = cannot be changed after the "
+            "record is created. Required and set-once flags come from the Revenue Cloud "
+            f"{src.get('release_label') or ''} (API {src.get('api_version') or '?'}) schema published by Salesforce "
+            "Labs (Revenue Cloud Foundations).")
+        if rca.get("selling_models"):
+            doc.add_heading("Product Selling Models to create", level=2)
+            _table(doc, ["Selling model", "Type", "Pricing term", "Products"],
+                   [(m["name"], m["selling_model_type"],
+                     f"{m['pricing_term']} {m['pricing_term_unit']}" if m["pricing_term"] else "-",
+                     f"{m['count']}: " + ", ".join(m["products"][:12]) + (" ..." if m["count"] > 12 else ""))
+                    for m in rca["selling_models"]], widths=[3.5, 2.8, 2.7, 8], font=8.5)
+        key = [r for r in rca["rows"] if r["importance"] != "Optional"]
+        doc.add_heading("Required and recommended fields", level=2)
+        _table(doc, ["CPQ object -> RCA object", "RCA field", "Importance", "CPQ source / how to fill", "Blank"],
+               [(f"{BY_NAME[r['cpq_object']].label if r['cpq_object'] in BY_NAME else r['cpq_object']} -> "
+                 f"{r['rca_object']}", r["field"], r["importance"],
+                 (r["source"] + (" - " if r["source"] and r["note"] else "") + r["note"]) or "-",
+                 "" if r["missing"] is None else str(r["missing"]))
+                for r in key], widths=[4, 3.6, 2.4, 6, 1.2], font=7.5)
+        if rca.get("standard_overlaps"):
+            doc.add_heading("Custom fields that match a standard RCA field", level=2)
+            _table(doc, ["Custom field", "Standard RCA field", "Types"],
+                   [(f"{o['object']}.{o['field']}", f"{o['rca_object']}.{o['standard_field']}",
+                     f"{o['custom_type']} / {o['standard_type']}") for o in rca["standard_overlaps"]],
+                   widths=[6, 6, 5], font=8.5)
+    doc.add_heading(f"Appendix {next(letters)}. Extracted record inventory", level=1)
     _table(doc, ["CPQ object", "API name", "Records", "Suggested RCA target"],
            [(BY_NAME[o].label if o in BY_NAME else o, o, c, BY_NAME[o].rca_target if o in BY_NAME else "")
             for o, c in s["record_counts"].items()], widths=[3.8, 5, 1.7, 6.5], font=8)
