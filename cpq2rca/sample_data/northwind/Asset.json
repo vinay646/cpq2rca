@@ -1,0 +1,58 @@
+[
+  {
+    "Id": "02i5g0000000001AAA",
+    "Name": "Edge Appliance E200",
+    "AccountId": "0015g0000000003AAA",
+    "Product2Id": "01t5g0000000015AAA",
+    "Quantity": 2,
+    "Price": null,
+    "PurchaseDate": "2026-05-15",
+    "InstallDate": "2026-06-01",
+    "UsageEndDate": null,
+    "Status": "Installed",
+    "SBQQ__RequiredByAsset__c": null,
+    "CurrencyIsoCode": "USD"
+  },
+  {
+    "Id": "02i5g0000000002AAA",
+    "Name": "Rack Mount Kit",
+    "AccountId": "0015g0000000001AAA",
+    "Product2Id": "01t5g0000000016AAA",
+    "Quantity": 1,
+    "Price": null,
+    "PurchaseDate": "2026-05-15",
+    "InstallDate": "2026-06-01",
+    "UsageEndDate": null,
+    "Status": "Installed",
+    "SBQQ__RequiredByAsset__c": null,
+    "CurrencyIsoCode": "USD"
+  },
+  {
+    "Id": "02i5g0000000003AAA",
+    "Name": "Redundant Power Supply",
+    "AccountId": "0015g0000000002AAA",
+    "Product2Id": "01t5g0000000017AAA",
+    "Quantity": 4,
+    "Price": null,
+    "PurchaseDate": "2026-05-15",
+    "InstallDate": "2026-06-01",
+    "UsageEndDate": null,
+    "Status": "Purchased",
+    "SBQQ__RequiredByAsset__c": null,
+    "CurrencyIsoCode": "USD"
+  },
+  {
+    "Id": "02i5g0000000004AAA",
+    "Name": "Edge Appliance E200",
+    "AccountId": "0015g0000000004AAA",
+    "Product2Id": "01t5g0000000015AAA",
+    "Quantity": 1,
+    "Price": null,
+    "PurchaseDate": "2026-05-15",
+    "InstallDate": "2026-06-01",
+    "UsageEndDate": null,
+    "Status": "Obsolete",
+    "SBQQ__RequiredByAsset__c": null,
+    "CurrencyIsoCode": "USD"
+  }
+]

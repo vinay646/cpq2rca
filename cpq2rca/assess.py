@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 import networkx as nx
 
 from .catalog import BY_NAME, CATEGORY_ORDER, RCA_OBJECT, REQUIRED_PARENTS, SCHEMA_OBJECTS, TWIN_PAIRS
-from . import explain, rca_fields
+from . import explain, rca_fields, transactions
 from .model import Dataset, field_label
 
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}
@@ -19,7 +19,7 @@ def _finding(sev, area, title, detail, refs=None, action=""):
             "refs": refs or [], "action": action}
 
 
-def findings(ds: Dataset, items: list[dict]) -> list[dict]:
+def findings(ds: Dataset, items: list[dict], readiness: dict | None = None) -> list[dict]:
     out = []
     # dangling references
     dangling = []
@@ -123,6 +123,7 @@ def findings(ds: Dataset, items: list[dict]) -> list[dict]:
                             [a["name"] for a in appr]))
 
     out.extend(_transaction_findings(ds))
+    out.extend(transactions.findings(readiness, _finding))
     out.extend(_automation_findings(ds, items))
     out.extend(_schema_findings(ds, items))
     out.extend(_rca_field_findings(ds))

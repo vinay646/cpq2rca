@@ -86,6 +86,9 @@ def main(argv=None):
         p.add_argument("--out", required=True)
         p.add_argument("--ai", action="store_true", help="polish explanations with Claude (needs API key)")
         p.add_argument("--logo", help="logo image for documents (default: bundled company logo)")
+        p.add_argument("--no-transactions", action="store_true",
+                       help="skip the detail of active contracts, subscriptions, assets and open quotes "
+                            "(counts are still taken)")
     for name in ("analyse", "docs"):
         p = sub.add_parser(name)
         p.add_argument("--out", required=True)
@@ -110,7 +113,7 @@ def main(argv=None):
     if args.cmd in ("run", "extract"):
         conn = make_connector(args.source)
         print(f"Extracting from {args.source} -> {args.out}")
-        m = extract(conn, args.out, progress=say)
+        m = extract(conn, args.out, progress=say, transaction_detail=not args.no_transactions)
         print(f"Extracted {sum(o.get('count', 0) for o in m['objects'].values())} records "
               f"from {sum(1 for o in m['objects'].values() if o['status'] == 'extracted')} objects")
         if args.cmd == "extract":
@@ -120,6 +123,12 @@ def main(argv=None):
         s = r["summary"]
         print(f"Explained {s['items']} items | complexity {s['complexity_rating']} | "
               f"effort ~{s['effort_days']} days | approach {s['by_approach']}")
+        t = r.get("transactions")
+        if t:
+            ts = t["summary"]
+            print(f"Cut-over readiness: {ts['contracts']} active contracts {ts['by_decision']} | "
+                  f"{ts['quotes_to_recreate']} open quotes to close or recreate | "
+                  f"recommended option {t['recommendation']['option']}")
     files = pipeline.build_documents(args.out, logo=getattr(args, "logo", None))
     for f in files:
         print(f"Wrote {f}")

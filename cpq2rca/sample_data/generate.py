@@ -547,25 +547,142 @@ for region, fam, pct in [("EMEA", "Platform", 8), ("EMEA", "Add-on", 5), ("APAC"
 for region, code in [("EMEA", "ADD-SBX"), ("APAC", "STO-1TB")]:
     add("Region_Product_Map__c", Name=f"{region}-{code}", Region__c=region, Product__c=P[code])
 
+# ------------------------------------------------- live transactions (detail)
+# A small, deliberately varied book so the cut-over readiness report has every case.
+# Dates are relative to DATA_AS_OF (declared in _org.json), not to the day of the run.
+DATA_AS_OF = "2026-12-01"
+PREFIX.update({"Contract": "800", "Opportunity": "006", "Asset": "02i"})
+ACCTS += [add("Account", Name=n) for n in ("Woodgrove Bank", "Litware Inc", "Adatum Corp",
+                                             "Northwind Traders", "Proseware")]
+CT = {}
+
+
+def contract(num, acct, start, end, **kw):
+    CT[num] = add("Contract", **{**dict(ContractNumber=num, Name=None, AccountId=acct, Status="Activated",
+                                        StartDate=start, EndDate=end, ContractTerm=12, SBQQ__Evergreen__c=False,
+                                        SBQQ__RenewalForecast__c=False, SBQQ__RenewalQuoted__c=False,
+                                        SBQQ__RenewalTerm__c=12, CurrencyIsoCode="USD"), **kw})
+    return CT[num]
+
+
+def subscription(num, code, qty, price, start, end, product_id=None, **kw):
+    c = next(r for r in DATA["Contract"] if r["Id"] == CT[num])
+    return add("SBQQ__Subscription__c", **{**dict(
+        Name=f"SUB-{len(DATA['SBQQ__Subscription__c']) + 1:04d}", SBQQ__Contract__c=CT[num],
+        SBQQ__Account__c=c["AccountId"], SBQQ__Product__c=product_id or P[code], SBQQ__Quantity__c=qty,
+        SBQQ__NetPrice__c=price, SBQQ__ListPrice__c=price, SBQQ__StartDate__c=start, SBQQ__EndDate__c=end,
+        SBQQ__TerminatedDate__c=None, SBQQ__SubscriptionType__c="Renewable", SBQQ__ChargeType__c="Recurring",
+        SBQQ__BillingFrequency__c="Annual", SBQQ__SegmentIndex__c=None, SBQQ__SegmentKey__c=None,
+        SBQQ__SegmentLabel__c=None, SBQQ__RevisedSubscription__c=None, SBQQ__RequiredById__c=None,
+        CurrencyIsoCode="USD"), **kw})
+
+
+# 1 ends within 90 days and its renewal is already quoted -> renew in Revenue Cloud
+contract("00001001", ACCTS[0], "2026-03-01", "2027-02-28", SBQQ__RenewalQuoted__c=True)
+root = subscription("00001001", "BND-PRO", 1, 0, "2026-03-01", "2027-02-28")
+subscription("00001001", "LIC-CORE", 40, 1000, "2026-03-01", "2027-02-28", SBQQ__RequiredById__c=root)
+subscription("00001001", "SUP-STD", 1, 4800, "2026-03-01", "2027-02-28")
+# 2 amended (+10 users mid-term) -> collapsed, migrates automatically
+contract("00001002", ACCTS[1], "2026-01-01", "2027-12-31", ContractTerm=24)
+orig = subscription("00001002", "LIC-CORE", 50, 1150, "2026-01-01", "2027-12-31")
+subscription("00001002", "LIC-CORE", 10, 980, "2026-07-01", "2027-12-31", SBQQ__RevisedSubscription__c=orig)
+subscription("00001002", "ADD-SSO", 1, 3000, "2026-01-01", "2027-12-31")
+# 3 multi-year price steps (MDQ) + an open amendment quote -> review
+contract("00001003", ACCTS[2], "2026-04-01", "2029-03-31", ContractTerm=36)
+for i, (y0, y1, price) in enumerate([("2026-04-01", "2027-03-31", 1100), ("2027-04-01", "2028-03-31", 1155),
+                                     ("2028-04-01", "2029-03-31", 1210)], start=1):
+    subscription("00001003", "LIC-CORE", 120, price, y0, y1, SBQQ__SegmentIndex__c=i,
+                 SBQQ__SegmentKey__c="MDQ-0003", SBQQ__SegmentLabel__c=f"Year {i}")
+# 4 inactive (legacy) product -> review
+contract("00001004", ACCTS[3], "2026-10-01", "2027-09-30")
+subscription("00001004", "LEG-RPT", 25, 200, "2026-10-01", "2027-09-30")
+subscription("00001004", "STO-1TB", 4, 3500, "2026-10-01", "2027-09-30")
+# 5 product deleted from the catalog -> fix data first
+contract("00001005", ACCTS[4], "2026-06-01", "2027-05-31")
+subscription("00001005", None, 5, 900, "2026-06-01", "2027-05-31", product_id="01t5g0000099999AAA")
+# 6 evergreen support -> review
+contract("00001006", ACCTS[5], "2025-11-01", None, SBQQ__Evergreen__c=True)
+subscription("00001006", "SUP-PREM", 1, 9600, "2025-11-01", None, SBQQ__SubscriptionType__c="Evergreen")
+# 7 clean -> migrate automatically
+contract("00001007", ACCTS[6], "2026-09-01", "2027-08-31")
+subscription("00001007", "ADD-API", 3, 1800, "2026-09-01", "2027-08-31")
+subscription("00001007", "STO-1TB", 2, 3500, "2026-09-01", "2027-08-31")
+# 8 every line terminated -> contract record only
+contract("00001008", ACCTS[7], "2026-02-01", "2027-01-31")
+subscription("00001008", "ADD-AI", 10, 600, "2026-02-01", "2027-01-31", SBQQ__TerminatedDate__c="2026-08-31")
+# 9 already ended -> not in scope
+contract("00000999", ACCTS[0], "2025-01-01", "2025-12-31")
+subscription("00000999", "ADD-ANL", 1, 2500, "2025-01-01", "2025-12-31")
+
+for acct, code, qty, status in [(ACCTS[2], "HW-EDGE", 2, "Installed"), (ACCTS[0], "HW-RACK", 1, "Installed"),
+                                (ACCTS[1], "HW-PSU", 4, "Purchased"), (ACCTS[3], "HW-EDGE", 1, "Obsolete")]:
+    add("Asset", Name=next(r["Name"] for r in DATA["Product2"] if r["Id"] == P[code]), AccountId=acct,
+        Product2Id=P[code], Quantity=qty, Price=None, PurchaseDate="2026-05-15", InstallDate="2026-06-01",
+        UsageEndDate=None, Status=status, SBQQ__RequiredByAsset__c=None, CurrencyIsoCode="USD")
+
+OPP = {n: add("Opportunity", Name=n, StageName=st, IsClosed=cl, IsWon=won, CloseDate=cd)
+       for n, st, cl, won, cd in [("Contoso expansion", "Proposal", False, False, "2027-01-31"),
+                                  ("Fabrikam analytics", "Negotiation", False, False, "2027-01-20"),
+                                  ("Woodgrove storage", "Closed Won", True, True, "2026-11-25"),
+                                  ("Litware pilot", "Closed Lost", True, False, "2026-11-10")]}
+
+
+def quote(name, acct, status, exp, lines=(), typ="Quote", opp=None, master=None, ordered=False):
+    qid = add("SBQQ__Quote__c", Name=name, SBQQ__Status__c=status, SBQQ__Type__c=typ, SBQQ__Primary__c=True,
+              SBQQ__Ordered__c=ordered, SBQQ__Account__c=acct, SBQQ__Opportunity2__c=OPP.get(opp),
+              SBQQ__MasterContract__c=CT.get(master), SBQQ__ExpirationDate__c=exp,
+              SBQQ__StartDate__c="2027-01-01", SBQQ__SubscriptionTerm__c=12,
+              SBQQ__NetAmount__c=sum(q * p for _, q, p, *_ in lines), SBQQ__LineItemCount__c=len(lines),
+              CurrencyIsoCode="USD", CreatedDate="2026-11-01T10:00:00Z", LastModifiedDate="2026-11-20T10:00:00Z")
+    for code, qty, price, *seg in lines:
+        add("SBQQ__QuoteLine__c", Name=f"QL-{len(DATA['SBQQ__QuoteLine__c']) + 1:05d}", SBQQ__Quote__c=qid,
+            SBQQ__Product__c=P[code], SBQQ__Quantity__c=qty, SBQQ__NetPrice__c=price, SBQQ__NetTotal__c=qty * price,
+            SBQQ__SegmentIndex__c=seg[0] if seg else None, SBQQ__SegmentKey__c="MDQ-Q" if seg else None)
+
+
+quote("Q-02001", ACCTS[0], "Draft", "2027-01-15", [("ADD-ANL", 1, 2500), ("ADD-AI", 40, 600)], opp="Contoso expansion")
+quote("Q-02002", ACCTS[1], "Approved", "2027-01-31", [("ADD-ANL", 1, 2400, 1), ("ADD-ANL", 1, 2520, 2)],
+      opp="Fabrikam analytics")
+quote("Q-02003", ACCTS[2], "In Review", "2026-12-20", [("LIC-CORE", 20, 1100)], typ="Amendment", master="00001003")
+quote("Q-02004", ACCTS[0], "Draft", "2027-02-15", [("LIC-CORE", 40, 1050), ("SUP-STD", 1, 4800)], typ="Renewal")
+quote("Q-02005", ACCTS[3], "Accepted", "2026-12-31", [("STO-1TB", 2, 3500)], opp="Woodgrove storage")
+quote("Q-02006", ACCTS[4], "Presented", "2026-12-31", [("LIC-CORE", 5, 1200)], opp="Litware pilot")
+quote("Q-02007", ACCTS[6], "Draft", "2026-10-01", [("ADD-SBX", 1, 1500)])
+quote("Q-02008", ACCTS[5], "Draft", "2027-03-01")
+quote("Q-02009", ACCTS[6], "Approved", "2026-09-30", [("ADD-API", 3, 1800)], ordered=True)
+
+
+def _active(obj, r):
+    end = {"Contract": "EndDate", "SBQQ__Subscription__c": "SBQQ__EndDate__c", "Asset": "UsageEndDate"}[obj]
+    if r.get(end) and r[end] < DATA_AS_OF:
+        return False
+    if obj == "Contract":
+        return r["Status"] == "Activated"
+    if obj == "SBQQ__Subscription__c":
+        return not r.get("SBQQ__TerminatedDate__c") or r["SBQQ__TerminatedDate__c"] > DATA_AS_OF
+    return r["Status"] not in ("Obsolete", "Returned")
+
+
 # ------------------------------------------------------------------- write out
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*.json"):
         f.unlink()
-    DATA.pop("Account", None)
     for obj, recs in DATA.items():
         (OUT / f"{obj}.json").write_text(json.dumps(recs, indent=2))
     (OUT / "_org.json").write_text(json.dumps({
-        "org_id": "00D5g0000000NWCAA2", "org_name": "Northwind Cloud (synthetic demo)",
+        "org_id": "00D5g0000000NWCAA2", "org_name": "Northwind Cloud (synthetic demo)", "data_as_of": DATA_AS_OF,
         "edition": "Enterprise Edition", "is_sandbox": True,
         "packages": [{"namespace": "SBQQ", "name": "Salesforce CPQ", "version": "250.4"},
                      {"namespace": "sbaa", "name": "Advanced Approvals", "version": "250.1"}]},
         indent=2))
-    (OUT / "_counts.json").write_text(json.dumps({
-        "SBQQ__Quote__c": 4210, "SBQQ__QuoteLine__c": 38122, "Contract": 812,
-        "SBQQ__Subscription__c": 6940, "Asset": 2210,
-        "SBQQ__Quote__c.last_12_months": 1380, "SBQQ__QuoteLine__c.last_12_months": 12904,
-        "Contract.active": 455, "SBQQ__Subscription__c.active": 3870, "Asset.active": 1620}, indent=2))
+    counts = {o: len(DATA[o]) for o in ("SBQQ__Quote__c", "SBQQ__QuoteLine__c", "Contract",
+                                         "SBQQ__Subscription__c", "Asset")}
+    counts.update({"SBQQ__Quote__c.last_12_months": len(DATA["SBQQ__Quote__c"]),
+                   "SBQQ__QuoteLine__c.last_12_months": len(DATA["SBQQ__QuoteLine__c"])})
+    counts.update({f"{o}.active": sum(_active(o, r) for r in DATA[o])
+                   for o in ("Contract", "SBQQ__Subscription__c", "Asset")})
+    (OUT / "_counts.json").write_text(json.dumps(counts, indent=2))
     (OUT / "_schema.json").write_text(json.dumps(SCHEMA, indent=2))
     (OUT / "_automation.json").write_text(json.dumps(AUTOMATION, indent=2))
     print(f"Wrote {sum(len(v) for v in DATA.values())} records across {len(DATA)} objects to {OUT}")

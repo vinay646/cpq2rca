@@ -28,6 +28,16 @@
 </div>
 <p class="small muted">Required fields from the Revenue Cloud {{ rf.source.release_label }} schema (Salesforce Labs). <a href="{{ url_for('fields', name=name, tab='rca') }}">See RCA target fields &rarr;</a></p>
 {% endif %}
+{% set rd = r.transactions %}{% if rd %}{% set ts = rd.summary %}
+<h2>Cut-over readiness</h2>
+<div class="grid readiness">
+<a class="card kpi" href="{{ url_for('cutover', name=name) }}"><div class="l">Recommended cut-over</div><div class="v">Option {{ rd.recommendation.option }}</div><div class="small muted">{{ rd.recommendation.title }}</div></a>
+<a class="card kpi" href="{{ url_for('cutover', name=name) }}"><div class="l">Active contracts</div><div class="v">{{ ts.contracts }}</div><div class="small muted">{{ ts.by_decision['Migrate automatically'] }} migrate automatically</div></a>
+<a class="card kpi {{ 'bad' if ts.by_decision['Fix data first'] else 'good' }}" href="{{ url_for('cutover', name=name, decision='Fix data first') }}"><div class="l">Need a data fix / review</div><div class="v">{{ ts.by_decision['Fix data first'] }} / {{ ts.by_decision['Migrate with review'] }}</div><div class="small muted">contracts</div></a>
+<a class="card kpi" href="{{ url_for('cutover', name=name, decision='Renew in Revenue Cloud') }}"><div class="l">Renew in Revenue Cloud</div><div class="v">{{ ts.by_decision['Renew in Revenue Cloud'] }}</div><div class="small muted">end within 90 days</div></a>
+<a class="card kpi" href="{{ url_for('cutover', name=name, tab='quotes') }}"><div class="l">Open quotes to act on</div><div class="v">{{ ts.quotes_to_recreate }}</div><div class="small muted">close or recreate, of {{ ts.quotes }} unordered</div></a>
+</div>
+{% endif %}
 <div class="two" style="margin-top:8px"><div>
 <h2>Top findings</h2><div class="tbl"><table><tr><th>Severity</th><th>Finding</th><th>Action</th></tr>
 {% for f in r.findings[:6] %}<tr><td class="sev-{{ f.severity }}">{{ f.severity }}</td><td>{{ f.title }}</td><td class="small">{{ f.action }}</td></tr>{% endfor %}</table></div>

@@ -1,0 +1,34 @@
+[
+  {
+    "Id": "0065g0000000001AAA",
+    "Name": "Contoso expansion",
+    "StageName": "Proposal",
+    "IsClosed": false,
+    "IsWon": false,
+    "CloseDate": "2027-01-31"
+  },
+  {
+    "Id": "0065g0000000002AAA",
+    "Name": "Fabrikam analytics",
+    "StageName": "Negotiation",
+    "IsClosed": false,
+    "IsWon": false,
+    "CloseDate": "2027-01-20"
+  },
+  {
+    "Id": "0065g0000000003AAA",
+    "Name": "Woodgrove storage",
+    "StageName": "Closed Won",
+    "IsClosed": true,
+    "IsWon": true,
+    "CloseDate": "2026-11-25"
+  },
+  {
+    "Id": "0065g0000000004AAA",
+    "Name": "Litware pilot",
+    "StageName": "Closed Lost",
+    "IsClosed": true,
+    "IsWon": false,
+    "CloseDate": "2026-11-10"
+  }
+]

@@ -135,7 +135,7 @@ def test_one_failed_object_does_not_stop_extract(tmp_path):
     assert m["objects"]["SBQQ__ProductRule__c"]["status"] == "extracted"
     assert m["objects"]["SBQQ__PriceAction__c"]["status"] == "extracted"
     assert m["transactions"]["SBQQ__Quote__c"] is None
-    assert m["transactions"]["SBQQ__Subscription__c"] == 6940
+    assert m["transactions"]["SBQQ__Subscription__c"] == 17
 
     r = analyse(tmp_path)
     titles = [f["title"] for f in r["findings"]]

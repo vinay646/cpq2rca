@@ -1,0 +1,34 @@
+[
+  {
+    "Id": "0015g0000000001AAA",
+    "Name": "Contoso Health"
+  },
+  {
+    "Id": "0015g0000000002AAA",
+    "Name": "Fabrikam Retail"
+  },
+  {
+    "Id": "0015g0000000003AAA",
+    "Name": "Tailspin Air"
+  },
+  {
+    "Id": "0015g0000000004AAA",
+    "Name": "Woodgrove Bank"
+  },
+  {
+    "Id": "0015g0000000005AAA",
+    "Name": "Litware Inc"
+  },
+  {
+    "Id": "0015g0000000006AAA",
+    "Name": "Adatum Corp"
+  },
+  {
+    "Id": "0015g0000000007AAA",
+    "Name": "Northwind Traders"
+  },
+  {
+    "Id": "0015g0000000008AAA",
+    "Name": "Proseware"
+  }
+]

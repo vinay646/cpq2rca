@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import assess, explain
+from . import assess, explain, transactions
 from .extract import extract
 from .model import Dataset
 
@@ -17,7 +17,8 @@ def analyse(run_dir: str | Path, ai: bool = False, progress=None) -> dict:
     if ai:
         from .ai import enrich
         enrich(items, progress=progress)
-    fnds = assess.findings(ds, items)
+    readiness = transactions.readiness(ds)
+    fnds = assess.findings(ds, items, readiness)
     result = {
         "summary": assess.summary(ds, items, fnds),
         "items": items,
@@ -25,6 +26,7 @@ def analyse(run_dir: str | Path, ai: bool = False, progress=None) -> dict:
         "custom_fields": assess.custom_fields(items),
         "schema": assess.schema_inventory(ds, items),
         "rca_fields": assess.rca_target_fields(ds),
+        "transactions": readiness,
         "graph": assess.graph(ds, items),
     }
     (run_dir / "analysis.json").write_text(json.dumps(result, indent=1, default=str))

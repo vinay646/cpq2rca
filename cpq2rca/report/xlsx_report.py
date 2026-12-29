@@ -148,6 +148,33 @@ def write_inventory(result: dict, path: str | Path, logo=None) -> Path:
                    [(m["name"], m["selling_model_type"], m["pricing_term"] or "", m["pricing_term_unit"] or "",
                      m["count"], ", ".join(m["products"])) for m in rca["selling_models"]],
                    [22, 14, 12, 16, 10, 80])
+    rd = result.get("transactions")
+    if rd:
+        _sheet(wb, "Contract Readiness", ["Contract", "Account", "Start", "End", "Days left", "Subscriptions",
+                                          "Lines after collapse", "Net value", "Currency", "Decision", "Why",
+                                          "Treatment agreed", "Owner"],
+               [(c["number"], c["account"], c["start"], c["end"] or "Evergreen", c["days_left"], c["subscriptions"],
+                 c["lines"], c["net_value"], c["currency"], c["decision"], "; ".join(c["reasons"]), "", "")
+                for c in rd["contracts"]],
+               [12, 26, 11, 11, 9, 10, 10, 12, 8, 22, 60, 24, 16], p2_from=12)
+        _sheet(wb, "Contract Lines", ["Contract", "Account", "Product", "Quantity (today)", "Net value", "Start",
+                                      "End", "Price step", "Billing frequency", "Charge type", "CPQ records"],
+               [(ln["contract"], ln["account"], ln["product"], ln["quantity"], ln["net_value"], ln["start"],
+                 ln["end"], ln["segment"], ln["billing_frequency"], ln["charge_type"], ln["source_records"])
+                for ln in rd["lines"]],
+               [12, 26, 40, 10, 12, 11, 11, 12, 12, 12, 9])
+        _sheet(wb, "Open Quotes", ["Quote", "Account", "Type", "Status", "Primary", "Lines", "Net amount",
+                                   "Currency", "Expires", "Opportunity", "Stage", "Action", "Notes"],
+               [(q["name"], q["account"], q["type"], q["status"], "Yes" if q["primary"] else "No", q["lines"],
+                 q["net_amount"], q["currency"], q["expires"], q["opportunity"], q["opportunity_stage"],
+                 q["action"], "; ".join(q["notes"])) for q in rd["quotes"]],
+               [12, 26, 11, 11, 8, 7, 12, 8, 11, 26, 14, 30, 50])
+        if rd["assets"]:
+            _sheet(wb, "Owned Assets", ["Asset", "Account", "Product", "Quantity", "Status", "Part of a bundle",
+                                        "Decision"],
+                   [(a["name"], a["account"], a["product"], a["quantity"], a["status"], "Yes" if a["child"] else "",
+                     a["decision"]) for a in rd["assets"]],
+                   [30, 26, 40, 10, 12, 10, 30])
     segs = s.get("transaction_segments") or {}
     _sheet(wb, "Record Counts", ["CPQ object", "API name", "Records", "Suggested RCA target"],
            [(BY_NAME[o].label if o in BY_NAME else o, o, c, BY_NAME[o].rca_target if o in BY_NAME else "")

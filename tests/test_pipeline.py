@@ -37,7 +37,7 @@ def test_extract_preserves_ids_and_counts(run):
     out = json.loads((d / "extract" / "SBQQ__ProductRule__c.json").read_text())
     assert [r["Id"] for r in src] == [r["Id"] for r in out]
     assert m["objects"]["SBQQ__ProductRule__c"]["count"] == len(src)
-    assert m["transactions"]["SBQQ__Subscription__c"] == 6940
+    assert m["transactions"]["SBQQ__Subscription__c"] == 17
 
 
 def test_every_rule_explained(run):

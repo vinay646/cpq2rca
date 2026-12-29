@@ -62,11 +62,11 @@ def test_localizations_grouped_by_language(run):
 # ----------------------------------------------------- active vs. total
 def test_transaction_segments(run):
     _, m, r = run
-    assert m["transaction_segments"]["SBQQ__Subscription__c"] == {"active": 3870}
-    assert m["transaction_segments"]["SBQQ__Quote__c"] == {"last_12_months": 1380}
+    assert m["transaction_segments"]["SBQQ__Subscription__c"] == {"active": 15}
+    assert m["transaction_segments"]["SBQQ__Quote__c"] == {"last_12_months": 9}
     f = next(f for f in r["findings"] if f["area"] == "Transactions")
-    assert f["title"] == "5,490 active subscriptions/assets in flight (of 9,150 in total)"
-    assert "Contract: 455 active of 812" in f["refs"]
+    assert f["title"] == "18 active subscriptions/assets in flight (of 21 in total)"
+    assert "Contract: 8 active of 9" in f["refs"]
 
 
 def test_segments_missing_falls_back_to_total(tmp_path):
@@ -80,7 +80,7 @@ def test_segments_missing_falls_back_to_total(tmp_path):
     assert m["transaction_segments"]["SBQQ__Subscription__c"] == {"active": None}
     assert m["automation"] == {"status": "not_available"}
     r = analyse(run)
-    assert "9,150 subscriptions/assets in flight" in titles(r)
+    assert "21 subscriptions/assets in flight" in titles(r)
     assert "Flows, Apex triggers and validation rules were not inventoried" in titles(r)
     assert not any(i["category"] == "Automation" for i in r["items"])
 

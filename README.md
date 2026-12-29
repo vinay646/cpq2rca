@@ -10,7 +10,8 @@ complexity against Revenue Cloud Advanced (RCA), and produces the client-facing 
 |---|---|
 | `extract/*.json` + `manifest.json` | Source records per object, original IDs, field list, checksums, load order, transaction counts |
 | `extract/_schema.json`, `extract/_automation.json` | Custom fields on quote, product and order objects; Flows, Apex triggers and validation rules on CPQ objects |
-| `analysis.json` | Explained items, findings, custom-field and twin-field inventory, dependency graph |
+| `extract/txn__*.json` | Active contracts, subscriptions and assets; quotes not yet ordered (changed in the last 12 months) with their lines, opportunities and account names. Skip with `--no-transactions` |
+| `analysis.json` | Explained items, findings, custom-field and twin-field inventory, dependency graph, cut-over readiness |
 | `CPQ_Configuration_Document.docx` | Branded business-readable configuration document |
 | `CPQ_Inventory_and_Assessment.xlsx` | Inventory + assessment; the *Configuration Items* sheet has blank Phase 2 review columns (Approved RCA target, Decision, Owner, Review status) to seed the mapping workbook |
 
@@ -138,6 +139,15 @@ Beyond CPQ configuration it also inventories:
   rules. Logic here is often missed in migrations, and it stops running when quoting moves to RCA objects.
 - **Active vs. total** subscriptions, assets and contracts, and quotes created in the last 12 months, so the
   transactional scope is not overstated by ended records.
+- **Cut-over readiness**: a decision for every active contract (migrate automatically, migrate with review,
+  renew in Revenue Cloud, contract record only, fix data first) with the reasons (multi-year price steps, usage,
+  evergreen, inactive or missing products, amendment or renewal quotes in progress); subscription lines with
+  amendments collapsed to today's quantities; an action for every unordered quote (close before cut-over or
+  recreate, recreate after contracts migrate, order in CPQ first, archive); and a recommended cut-over option
+  (A: migrate at renewal, B: one-time cut-over, C: hybrid). Revenue Cloud can only amend, renew and cancel
+  assets created by activating an order, so the plan rebuilds each contract as one activated order. Shown in
+  the Word document (section 3), the Excel workbook (Contract Readiness, Contract Lines, Open Quotes, Owned
+  Assets) and the web UI (Cut-over). "Active" and "ends within 90 days" are measured from the extract date.
 
 - **RCA target fields**: for each RCA object the CPQ data moves to (Product2, selling-model options, price book
   entries, component groups, related components, attributes, price adjustment schedules and tiers, contract item
@@ -215,6 +225,7 @@ cpq2rca/extract.py        Phase 1 extract
 cpq2rca/explain.py        rule explainer + complexity scoring
 cpq2rca/assess.py         findings, custom fields, graph, summary
 cpq2rca/rca_fields.py     RCA required/recommended fields, CPQ field map, selling models
+cpq2rca/transactions.py   transaction detail extract + cut-over readiness
 cpq2rca/knowledge/        rca_schema.json (from Salesforce Labs Revenue Cloud Foundations) + NOTICE
 tools/build_rca_schema.py rebuilds rca_schema.json for a new Revenue Cloud release
 cpq2rca/report/           docx and xlsx generators, branding (report/logo.png, bundled in the package)
@@ -226,7 +237,10 @@ cpq2rca/sample_data/      synthetic CPQ org with deliberate issues
 
 - RCA targets are suggestions. Required fields come from a standard Revenue Cloud build; the target org may add
   its own required custom fields or validation rules. Validate against the target org during mapping (Phase 2).
-- Uses REST query paging. Add Bulk API 2.0 before extracting large transactional volumes.
+- Uses REST query paging. Add Bulk API 2.0 before extracting large transactional volumes. The transaction detail
+  is skipped (with a warning) for any object above 50,000 records; the counts are still taken.
+- Contract net value is the sum of net price x quantity of the active lines (all years of a multi-year deal); it
+  is a reconciliation baseline, not ARR.
 - Not yet tested against a live org. Run it first on a client sandbox and compare its counts with SOQL.
 - Next phases: generate the mapping workbook, then the transform engine, a loader with a cross-reference table,
   and pricing-parity tests.
