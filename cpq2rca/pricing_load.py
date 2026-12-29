@@ -1026,6 +1026,15 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
     vals = {k: {a: _line_values(v[0], a) for a in ("NetUnitPrice", "ListPrice", "Discount", "NetTotalPrice",
                                                    "PriceWaterFall")}
             for k, v in out.items()}
+    # per result attribute (line 1): is it set, and does the copy differ from the base? (no values)
+    res["fields"] = {}
+    if "base" in out and "copy" in out and isinstance(out["copy"][0], dict):
+        for a in sorted(out["copy"][0]):
+            bv, cv = _line_values(out["base"][0], a).get(1), _line_values(out["copy"][0], a).get(1)
+            if cv is None and bv is None:
+                continue
+            kind = "zero" if cv in (0, 0.0, "0") else ("set" if cv not in (None, "") else "empty")
+            res["fields"][a] = kind + (" DIFFERS" if bv != cv else "")
     res["process_errors"] = {k: str(v[1])[:800] for k, v in out.items() if v[1] not in (None, "", "[]", [])}
     res["result_keys"] = {k: sorted(v[0].keys())[:30] if isinstance(v[0], dict) else type(v[0]).__name__
                           for k, v in out.items()}

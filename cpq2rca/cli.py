@@ -217,6 +217,7 @@ def main(argv=None):
                       f"{None if None in (ln['copy_net'], ln['base_net']) else ln['copy_net'] < ln['base_net']}; "
                       f"{ {k: v for k, v in ln['shape'].items() if k != 'waterfall'} }")
                 print(f"    waterfall: {ln['shape']['waterfall']}")
+            print(f"  fields (line 1): {r.get('fields')}")
             for k, v in (r.get("process_errors") or {}).items():
                 print(f"  pricing errors ({k}): {re.sub(r'01t[0-9A-Za-z]{12,15}', '01t...', v)[:600]}")
             for x in r["notes"] + r["errors"]:
