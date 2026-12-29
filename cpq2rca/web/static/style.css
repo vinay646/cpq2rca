@@ -15,7 +15,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 th{background:var(--navy);color:#fff;text-align:left;font-weight:600;padding:8px 10px;font-size:13px}
 td{padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}tr:nth-child(even) td{background:#FAFCFE}
 .tbl{overflow-x:auto}
-.tbl td code{overflow-wrap:anywhere}
+.tbl td.small code{overflow-wrap:anywhere}
 .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;color:#fff}
 .Direct{background:var(--direct)}.Adapt{background:var(--adapt)}.Redesign{background:var(--redesign)}.Retire{background:var(--retire)}
 .High{background:var(--redesign)}.Medium{background:var(--adapt)}.Low{background:var(--retire)}
@@ -40,3 +40,11 @@ button.link{background:none;color:var(--navy);padding:0;border:none;text-decorat
 .flash{background:#FCF3CF;border:1px solid #F4D03F;border-radius:6px;padding:10px 14px;margin:0 0 16px}
 .connect{max-width:560px}
 .connect .opts{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+
+.tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin:0 0 16px;flex-wrap:wrap}
+.tabs a{padding:9px 16px;color:var(--muted);font-weight:600;border-bottom:3px solid transparent;margin-bottom:-2px}
+.tabs a:hover{color:var(--navy);text-decoration:none}
+.tabs a.on{color:var(--navy);border-bottom-color:var(--blue)}
+.tabs .n{display:inline-block;background:var(--light);color:var(--navy);border-radius:10px;padding:0 7px;font-size:12px;margin-left:4px}
+a.card{display:block;color:inherit}a.card:hover{text-decoration:none;border-color:var(--blue)}
+.readiness .kpi.bad .v{color:var(--redesign)}.readiness .kpi.good .v{color:var(--direct)}

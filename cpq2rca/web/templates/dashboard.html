@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}{{ name }}{% endblock %}{% block body %}
 <h1>{{ s.org.org_name or name }}</h1>
-<div class="sub">Extracted {{ s.extracted_at }} &middot; {{ s.org.org_id }} {% for p in s.org.packages or [] %}&middot; {{ p.name }} {{ p.version }} {% endfor %}</div>
+<div class="sub">Extracted {{ s.extracted_at|nicedate }} &middot; {{ s.org.org_id }} {% for p in s.org.packages or [] %}&middot; {{ p.name }} {{ p.version }} {% endfor %}</div>
 <div class="grid">
 <div class="card kpi"><div class="l">Complexity</div><div class="v"><span class="pill {{ s.complexity_rating }}" style="font-size:20px">{{ s.complexity_rating }}</span></div></div>
 <div class="card kpi"><div class="l">Config items</div><div class="v">{{ s['items'] }}</div></div>
@@ -14,6 +14,20 @@
 {% for cat, d in s.by_category.items() %}<tr><td><a href="{{ url_for('items', name=name, category=cat) }}">{{ cat }}</a></td><td>{{ d['items'] }}</td>
 <td><div class="bar">{% for a in ['Direct','Adapt','Redesign','Retire'] %}{% if d[a] %}<span class="{{ a }}" title="{{ a }}: {{ d[a] }}" style="width:{{ 100*d[a]/d['items'] }}%"></span>{% endif %}{% endfor %}</div></td>
 <td>{{ '%.0f'|format(d.hours) }}</td></tr>{% endfor %}</table></div>
+{% set rf = r.rca_fields %}{% if rf and rf.rows %}
+{% set req = rf.rows|selectattr('importance', 'equalto', 'Required')|list %}
+{% set missing = rf.rows|selectattr('missing')|sum(attribute='missing') %}
+{% set derive = rf.rows|selectattr('status', 'in', ['Derive', 'Gap'])|rejectattr('importance', 'equalto', 'Optional')|rejectattr('importance', 'equalto', 'Defaulted')|list %}
+<h2>RCA readiness</h2>
+<div class="grid readiness">
+<a class="card kpi" href="{{ url_for('fields', name=name, tab='rca') }}"><div class="l">Required RCA fields</div><div class="v">{{ req|length }}</div><div class="small muted">on {{ rf.rows|map(attribute='rca_object')|unique|list|length }} RCA objects</div></a>
+<a class="card kpi {{ 'bad' if missing else 'good' }}" href="{{ url_for('fields', name=name, tab='rca') }}"><div class="l">Values missing in CPQ</div><div class="v">{{ missing }}</div><div class="small muted">{{ 'records to fix before loading' if missing else 'all required values present' }}</div></a>
+<a class="card kpi" href="{{ url_for('fields', name=name, tab='rca') }}"><div class="l">Fields with no CPQ source</div><div class="v">{{ derive|length }}</div><div class="small muted">to derive or create</div></a>
+<a class="card kpi" href="{{ url_for('fields', name=name, tab='rca') }}#selling-models"><div class="l">Selling models to create</div><div class="v">{{ rf.selling_models|length }}</div><div class="small muted">{{ rf.selling_models|map(attribute='name')|join(', ') or 'none' }}</div></a>
+{% if rf.standard_overlaps %}<a class="card kpi" href="{{ url_for('fields', name=name, tab='rca') }}#overlaps"><div class="l">Custom = standard field</div><div class="v">{{ rf.standard_overlaps|length }}</div><div class="small muted">map instead of recreating</div></a>{% endif %}
+</div>
+<p class="small muted">Required fields from the Revenue Cloud {{ rf.source.release_label }} schema (Salesforce Labs). <a href="{{ url_for('fields', name=name, tab='rca') }}">See RCA target fields &rarr;</a></p>
+{% endif %}
 <div class="two" style="margin-top:8px"><div>
 <h2>Top findings</h2><div class="tbl"><table><tr><th>Severity</th><th>Finding</th><th>Action</th></tr>
 {% for f in r.findings[:6] %}<tr><td class="sev-{{ f.severity }}">{{ f.severity }}</td><td>{{ f.title }}</td><td class="small">{{ f.action }}</td></tr>{% endfor %}</table></div>

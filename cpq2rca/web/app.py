@@ -55,12 +55,41 @@ def clean_run_name(raw: str | None) -> str:
     return name or datetime.now().strftime("run-%Y%m%d-%H%M%S")
 
 
+def nice_date(value) -> str:
+    """'2026-12-29T06:43:31+00:00' -> '29 Dec 2026, 06:43 UTC'. Unparseable values are shown as they are."""
+    if not value:
+        return ""
+    try:
+        d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return str(value)
+    tz = d.tzname() if d.tzinfo else ""
+    tz = "UTC" if tz in ("UTC", "UTC+00:00") else tz
+    return f"{d.day} {d:%b %Y, %H:%M}" + (f" {tz}" if tz else "")
+
+
+def field_tabs(r: dict) -> list[dict]:
+    """Tabs of the Fields page, in order; only those with content (at least one)."""
+    rca = (r.get("rca_fields") or {}).get("rows") or []
+    objs = (r.get("schema") or {}).get("objects") or {}
+    tabs = []
+    if rca:
+        tabs.append({"key": "rca", "label": "RCA target fields",
+                     "count": sum(1 for x in rca if x["importance"] != "Optional")})
+    if objs:
+        tabs.append({"key": "objects", "label": "Custom & twin fields",
+                     "count": sum(len(v) for v in objs.values())})
+    tabs.append({"key": "logic", "label": "Used by CPQ logic", "count": len(r.get("custom_fields") or [])})
+    return tabs
+
+
 def create_app(runs_dir="runs", password: str | None = None,
                oauth_config: "oauth.OAuthConfig | None" = None) -> Flask:
     runs = Path(runs_dir).resolve()
     runs.mkdir(parents=True, exist_ok=True)
     app = Flask(__name__)
     app.jinja_env.globals.update(company=COMPANY, version=__version__)
+    app.jinja_env.filters["nicedate"] = nice_date
     password = password or os.environ.get("CPQ2RCA_WEB_PASSWORD") or None
     cfg = oauth_config or oauth.OAuthConfig.from_env()
     tester_mode = cfg is not None
@@ -327,7 +356,11 @@ def create_app(runs_dir="runs", password: str | None = None,
     @app.route("/run/<name>/fields")
     def fields(name):
         r = load(name)
-        return render_template("fields.html", name=name, r=r, s=r["summary"])
+        tabs = field_tabs(r)
+        tab = request.args.get("tab")
+        if tab not in {t["key"] for t in tabs}:
+            tab = tabs[0]["key"]
+        return render_template("fields.html", name=name, r=r, s=r["summary"], tabs=tabs, tab=tab)
 
     @app.route("/run/<name>/download/<path:fname>")
     def download(name, fname):
