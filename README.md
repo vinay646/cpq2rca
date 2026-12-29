@@ -243,6 +243,8 @@ buttons to check the org, plan, create and roll back the catalog. Choose the Rev
 the **practice org** (offline, inside the run folder: safe to try everything), your connected Salesforce
 org, or (admin / local) a Salesforce CLI alias. Create and roll back ask for confirmation.
 
+![Migration steps page](docs/images/migration-steps.png)
+
 ```bash
 cpq2rca catalog plan     --out runs/<run> --target sf:<rca-org-alias>   # read-only: Catalog_Load_Plan.xlsx
 cpq2rca catalog apply    --out runs/<run> --target sf:<rca-org-alias>   # creates the records
