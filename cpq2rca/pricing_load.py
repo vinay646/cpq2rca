@@ -570,6 +570,17 @@ def inspect(conn) -> dict:
     res["detail"] = [json.dumps({k: s.get(k) for k in ("name", "parentStep", "actionType", "customElement")})[:3000]
                      for s in v.get("steps") or [] if s.get("actionType") in ("PriceRevision",)]
     res["variables"] = [f"{x.get('name')}:{x.get('type')}:{x.get('dataType')}" for x in v.get("variables") or []]
+    res["lookups"] = []
+    for s in v.get("steps") or []:
+        ps = {p["name"]: p.get("value") for p in (s.get("customElement") or {}).get("parameters", [])}
+        if ps.get("LookUpId"):
+            cols = _q(conn, "DecisionTableParameter", ["Id", "DecisionTableId", "FieldName", "Usage", "Operator",
+                                                       "DataType"], f"DecisionTableId = '{ps['LookUpId']}'") or []
+            cols = [c for c in cols if c.get("DecisionTableId") == ps["LookUpId"]]
+            dts = _q(conn, "DecisionTable", ["Id", "DeveloperName", "Status"], f"Id = '{ps['LookUpId']}'") or []
+            res["lookups"].append(f"{s['name']} -> {ps.get('LookUpApiName')} found={bool(dts)} "
+                                  f"status={(dts or [{}])[0].get('Status')} columns="
+                                  + ", ".join(f"{c.get('FieldName')}({c.get('Usage')})" for c in cols))
     ctx = (d.get("contextDefinitions") or [{}])[0]
     if ctx.get("id"):
         try:
