@@ -216,6 +216,54 @@ class SalesforceConnector(Connector):
 
             return r.json()
 
+    # Writes (catalog load / rollback only; everything else is read-only)
+
+    def _send(self, method: str, url: str, **kw):
+        refreshed = False
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                r = self.s.request(method, url, timeout=self.timeout, **kw)
+            except (requests.ConnectionError, requests.Timeout) as e:
+                if attempt < MAX_ATTEMPTS:
+                    time.sleep(2 ** attempt * 5)
+                    continue
+                raise RuntimeError(f"Salesforce API unreachable: {e}") from e
+            if r.status_code == 401 and self.token_refresher and not refreshed:
+                self._set_token(self.token_refresher())
+                refreshed = True
+                continue
+            if r.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS:
+                time.sleep(2 ** attempt * 5)
+                continue
+            if r.status_code >= 400:
+                raise RuntimeError(f"Salesforce API error {r.status_code}: {r.text[:500]}")
+            return r.json() if r.text else None
+        raise RuntimeError("Salesforce API: too many retries")
+
+    def create(self, sobject: str, records: list[dict]) -> list[dict]:
+        """Insert records, 200 per call, not all-or-none. Returns [{id, success, errors}] in order."""
+        out = []
+        for i in range(0, len(records), 200):
+            body = {"allOrNone": False,
+                    "records": [{"attributes": {"type": sobject}, **r} for r in records[i:i + 200]]}
+            out += self._send("POST", f"{self.api}/composite/sobjects", json=body)
+        return out
+
+    def update(self, sobject: str, records: list[dict]) -> list[dict]:
+        out = []
+        for i in range(0, len(records), 200):
+            body = {"allOrNone": False,
+                    "records": [{"attributes": {"type": sobject}, **r} for r in records[i:i + 200]]}
+            out += self._send("PATCH", f"{self.api}/composite/sobjects", json=body)
+        return out
+
+    def delete(self, ids: list[str]) -> list[dict]:
+        out = []
+        for i in range(0, len(ids), 200):
+            out += self._send("DELETE", f"{self.api}/composite/sobjects",
+                              params={"ids": ",".join(ids[i:i + 200]), "allOrNone": "false"})
+        return out
+
     def org_info(self) -> dict:
         try:
             q = self._get(

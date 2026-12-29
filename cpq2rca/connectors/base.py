@@ -44,3 +44,7 @@ class Connector(ABC):
         {"apex_triggers": [...], "validation_rules": [...], "flows": [...], "errors": [...]}.
         None means the source cannot provide it (e.g. a data-only export)."""
         return None
+
+
+class WriteError(RuntimeError):
+    pass

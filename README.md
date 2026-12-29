@@ -235,6 +235,24 @@ quantity, unit price x quantity, end date), asset quantities per account and pro
 Lines and assets are matched by product code. The GitHub workflow runs it against the same org after every
 assessment ("Nothing loaded yet" until a load has happened).
 
+## Catalog load into Revenue Cloud (with rollback)
+
+```bash
+cpq2rca catalog plan     --out runs/<run> --target sf:<rca-org-alias>   # read-only: Catalog_Load_Plan.xlsx
+cpq2rca catalog apply    --out runs/<run> --target sf:<rca-org-alias>   # creates the records
+cpq2rca catalog rollback --out runs/<run> --target sf:<rca-org-alias>   # deletes what the tool created
+```
+
+Creates, in order: Product Selling Models the target lacks, products (CPQ bundles as Type Bundle,
+configurable), the selling-model option, a standard price book entry at the CPQ list price, and for bundles
+one component group per CPQ feature and one related component per CPQ option. Products whose code already
+exists in the target are left untouched (and reused as bundle components). Every created product carries
+`ExternalId = cpq2rca:<CPQ id>` and every group `Code = cpq2rca:<CPQ id>`: rollback finds them by that
+marker in the org and deletes components, groups, price book entries, options and products, then the
+selling models this run folder's ledgers created, if nothing uses them any more. In the GitHub workflow, set
+`catalog_action` (needs `rca_auth_secret`). Product rules, option constraints, price rules, discount
+schedules and block prices are not loaded yet.
+
 ## RCA schema
 
 Which RCA fields are required comes from `cpq2rca/knowledge/rca_schema.json`. It is built from the Revenue Cloud

@@ -103,6 +103,11 @@ def main(argv=None):
     p.add_argument("--out", required=True, help="the run folder that holds load/")
     p.add_argument("--target", required=True, help="Revenue Cloud org: sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
+    p = sub.add_parser("catalog", help="load the CPQ catalog into Revenue Cloud (plan / apply / rollback)")
+    p.add_argument("action", choices=["plan", "apply", "rollback"])
+    p.add_argument("--out", required=True, help="the run folder (holds the CPQ extract)")
+    p.add_argument("--target", required=True, help="Revenue Cloud org: sf:ALIAS | token | folder:PATH")
+    p.add_argument("--logo")
     p = sub.add_parser("serve")
     p.add_argument("--runs", default="runs")
     p.add_argument("--host", default="127.0.0.1")
@@ -118,6 +123,36 @@ def main(argv=None):
 
     if args.cmd == "serve":
         serve(args.runs, args.host, args.port)
+        return
+    if args.cmd == "catalog":
+        from . import catalog_load
+        from .model import Dataset
+
+        conn, out = make_connector(args.target), Path(args.out)
+        if args.action == "plan":
+            s = catalog_load.write_plan(conn, Dataset(out), out, args.target, logo=args.logo)
+        elif args.action == "apply":
+            s = catalog_load.apply(conn, Dataset(out), out, args.target)
+        else:
+            s = catalog_load.rollback(conn, out, args.target)
+        if args.action in ("plan", "apply"):
+            pl = s if args.action == "plan" else s["plan"]
+            print(f"Catalog plan: products {pl['products']} | to create {pl['counts']}")
+            print(f"  not in this load yet: {pl['not_yet']}")
+            for n in pl["notes"]:
+                print(f"  note: {n}")
+        if args.action == "apply":
+            print(f"Catalog apply: created {s['created']} | errors {len(s['errors'])}"
+                  + (f" | {s['stopped']}" if s["stopped"] else ""))
+        if args.action == "rollback":
+            print(f"Catalog rollback: deleted {s['deleted']} | errors {len(s['errors'])} | selling models kept "
+                  f"(still used) {s['kept_selling_models']}")
+        from collections import Counter
+
+        for (obj, msg), n in Counter((e["object"], e["error"]) for e in s.get("errors", [])).most_common(10):
+            print(f"  error ({n}x) {obj}: {msg[:300]}")
+        if args.action == "plan":
+            print(f"Wrote {out / 'catalog' / 'Catalog_Load_Plan.xlsx'}")
         return
     if args.cmd == "resolve":
         from . import target

@@ -13,6 +13,7 @@ granting API access. Expected layout:
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 
 from .base import Connector, ObjectNotFound
@@ -48,6 +49,43 @@ class FolderConnector(Connector):
 
     def query_all(self, sobject: str, fields: list[str], where: str = "") -> list[dict]:
         return [{f: r.get(f) for f in fields} for r in self._load(sobject)]
+
+    # Writes go to the folder's JSON files (used to rehearse catalog loads and rollbacks offline).
+    def _save(self, sobject: str, recs: list[dict]) -> None:
+        self._cache[sobject] = recs
+        (self.folder / f"{sobject}.json").write_text(json.dumps(recs, indent=1))
+
+    def create(self, sobject: str, records: list[dict]) -> list[dict]:
+        try:
+            recs = list(self._load(sobject))
+        except ObjectNotFound:
+            recs = []
+        out = []
+        for r in records:
+            rid = f"{sobject[:3].upper()}F{uuid.uuid4().hex[:11]}"
+            recs.append({"Id": rid, **r})
+            out.append({"id": rid, "success": True, "errors": []})
+        self._save(sobject, recs)
+        return out
+
+    def update(self, sobject: str, records: list[dict]) -> list[dict]:
+        recs = self._load(sobject)
+        by_id = {r["Id"]: r for r in recs}
+        for r in records:
+            by_id[r["Id"]].update(r)
+        self._save(sobject, recs)
+        return [{"id": r["Id"], "success": True, "errors": []} for r in records]
+
+    def delete(self, ids: list[str]) -> list[dict]:
+        gone = set(ids)
+        for f in self.folder.glob("*.json"):
+            if f.name.startswith("_"):
+                continue
+            recs = self._load(f.stem)
+            keep = [r for r in recs if r.get("Id") not in gone]
+            if len(keep) != len(recs):
+                self._save(f.stem, keep)
+        return [{"id": i, "success": True, "errors": []} for i in ids]
 
     def _counts(self) -> dict:
         p = self.folder / "_counts.json"
