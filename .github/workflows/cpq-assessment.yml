@@ -20,6 +20,11 @@ on:
         description: "Optional: secret with the SFDX auth URL of the Revenue Cloud org (read-only check + reconcile)"
         required: false
         default: ""
+      catalog_action:
+        description: "Catalog in the Revenue Cloud org: plan (read-only), apply (CREATES records), rollback (deletes what the tool created)"
+        type: choice
+        options: [none, plan, apply, rollback]
+        default: none
 
 permissions:
   contents: read
@@ -91,6 +96,15 @@ jobs:
         env:
           RUN_NAME: ${{ inputs.run_name }}
         run: cpq2rca resolve --out "runs/$RUN_NAME" --target sf:rca-target
+      - name: Catalog in the Revenue Cloud org (${{ inputs.catalog_action }})
+        if: inputs.rca_auth_secret != '' && inputs.catalog_action != 'none'
+        env:
+          RUN_NAME: ${{ inputs.run_name }}
+          ACTION: ${{ inputs.catalog_action }}
+        run: |
+          case "$ACTION" in plan|apply|rollback) ;; *) echo "Invalid action"; exit 1;; esac
+          cpq2rca catalog "$ACTION" --out "runs/$RUN_NAME" --target sf:rca-target
+          if [ "$ACTION" != plan ]; then cpq2rca catalog plan --out "runs/$RUN_NAME" --target sf:rca-target; fi
       - name: Reconcile Revenue Cloud with the load files (read-only)
         continue-on-error: true
         env:
@@ -98,6 +112,7 @@ jobs:
           TARGET: ${{ inputs.rca_auth_secret != '' && 'sf:rca-target' || 'sf:cpq-source' }}
         run: cpq2rca reconcile --out "runs/$RUN_NAME" --target "$TARGET"
       - name: Upload deliverables
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.run_name }}
