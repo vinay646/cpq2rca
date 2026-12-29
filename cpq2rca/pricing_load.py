@@ -395,7 +395,8 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
                 TABLES[m] if ok else {"object": "DecisionTable", "source": TABLES[m], "error": msg})
     if hasattr(conn, "rest"):  # the pricing procedure copy with the price rules
         pr = apply_procedure(conn, ds, run_dir, target_label)
-        ledger["procedure"] = {k: pr.get(k) for k in ("base", "inserted_before", "created", "added", "skipped")}
+        ledger["procedure"] = {k: pr.get(k) for k in ("base", "inserted_before", "created", "added", "skipped",
+                                                      "repairs")}
         ledger["errors"] += pr["errors"]
         if pr.get("created"):
             ledger["created"].append({"object": "PricingProcedure", "id": pr["created"]["id"], "source": COPY_API})
@@ -765,6 +766,25 @@ def copy_payload(base: dict, rule_steps: list[dict]) -> tuple[dict, str]:
     return body, (anchor or {}).get("name", "(end)")
 
 
+def _repair(body: dict, err: str) -> str | None:
+    """Revenue Cloud refuses, at create, a step parameter it does not register ("X isn't a valid variable name";
+    Salesforce Labs measured the same for other elements, fix: drop the parameter). Drop it from steps of the
+    copied procedure (never from the rule steps the tool adds) and say so."""
+    import re
+    m = re.search(r"(\w+) isn't a valid variable name", err)
+    if not m:
+        return None
+    name, hit = m.group(1), []
+    for s in body["versions"][0]["steps"]:
+        if (s.get("name") or "").startswith("CPQ2RCA"):
+            continue
+        ps = (s.get("customElement") or {}).get("parameters")
+        if ps and any(p.get("name") == name for p in ps):
+            s["customElement"]["parameters"] = [p for p in ps if p.get("name") != name]
+            hit.append(s["name"])
+    return f"dropped parameter {name} from {', '.join(hit)} (refused by the org at create)" if hit else None
+
+
 def apply_procedure(conn, ds, run_dir: Path, target_label: str = "") -> dict:
     """Create the inactive copy of the org's pricing procedure with the CPQ price rules added."""
     tr = translate(ds)
@@ -795,7 +815,17 @@ def apply_procedure(conn, ds, run_dir: Path, target_label: str = "") -> dict:
         d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
         body, anchor = copy_payload(d, steps)
         res["base"], res["inserted_before"] = base["ApiName"], anchor
-        r = conn.rest("POST", ES_PATH, body)
+        res["repairs"] = []
+        r = None
+        for _ in range(10):
+            try:
+                r = conn.rest("POST", ES_PATH, body)
+                break
+            except RuntimeError as e:
+                fix = _repair(body, str(e))
+                if not fix:
+                    raise
+                res["repairs"].append(fix)
         res["created"] = {"id": (r or {}).get("id"), "apiName": COPY_API}
     except (RuntimeError, ValueError) as e:
         res["errors"].append({"object": "ExpressionSet", "source": COPY_API, "error": str(e)[:1500]})

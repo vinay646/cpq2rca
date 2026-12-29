@@ -133,6 +133,10 @@ class FolderConnector(Connector):
                 if s.get("parentStep") and s["parentStep"] not in names:
                     raise RuntimeError(f"Salesforce API error 400: parent step {s['parentStep']} not found")
                 for p in (s.get("customElement") or {}).get("parameters", []):
+                    if s.get("actionType") == "PriceRevision" and p.get("name") == "ValidStartDate":  # as live
+                        raise RuntimeError('Salesforce API error 400: [{"errorCode":"INVALID_INPUT","message":'
+                                           '"ValidStartDate isn\'t a valid variable name. Specify a valid variable '
+                                           'name."}]')
                     if "&#39;" in str(p.get("value")) or "&quot;" in str(p.get("value")):
                         raise RuntimeError("Salesforce API error 400: Syntax error. Found '&'")
             if any(r.get("ApiName") == body["apiName"] for r in self._safe("ExpressionSet")):

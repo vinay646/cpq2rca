@@ -12,6 +12,7 @@ tag: map them in <code>pricing/tag_map.json</code>. <a href="{{ url_for('steps_p
 {% if last.action == 'apply' %}created {{ last.created }}{% if last.procedure %}
 <div class="small">Pricing procedure copy of {{ last.procedure.base }} (inactive), rule steps before {{ last.procedure.inserted_before }}:
 {% for a in last.procedure.added or [] %}<div>&#10003; {{ a.rule }}: <code>{{ a.formula }}</code></div>{% endfor %}
+{% for x in last.procedure.repairs or [] %}<div class="sev-Medium">Changed in the copy: {{ x }}</div>{% endfor %}
 {% for a in last.procedure.skipped or [] %}<div>&ndash; {{ a.rule }}: {{ a.reason }}</div>{% endfor %}</div>{% endif %}{% for m, how in (last.schedules or {}).items() %}<div class="small">{{ m }} tiers: {{ how }}</div>{% endfor %}{% else %}deleted {{ last.deleted }}{% endif %}
 {% for e in last.errors %}<div class="small sev-High">{{ e.source or e.object }}: {{ e.error }}</div>{% endfor %}</div>{% endif %}
 <h2>Discount schedules</h2>

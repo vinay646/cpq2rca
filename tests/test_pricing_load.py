@@ -127,6 +127,8 @@ def test_procedure_copy_with_price_rules(work):
     conn = FolderConnector(org)
     r = pricing_load.apply_procedure(conn, Dataset(work), work, "practice")
     assert r["errors"] == [] and r["base"] == "RLM_DefaultPricingProcedure"
+    assert r["repairs"] == ["dropped parameter ValidStartDate from AdjustNetUnitPriceandSubtotalbyusingpricerevision "
+                            "(refused by the org at create)"]  # live finding
     added = {a["rule"]: a for a in r["added"]}
     assert added["Large customer discount"]["formula"] == "IF(EmployeeCount >= 500, 10, 5)"
     skipped = {s["rule"]: s["reason"] for s in r["skipped"]}

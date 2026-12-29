@@ -107,7 +107,12 @@ def _seed_pricing_procedure(d: Path) -> None:
              parent="Applymanualdiscountstolineswithoutderivedpricing", action="ManualDiscount",
              params=[{"input": True, "name": "AdjustmentValue", "output": False, "type": "Parameter",
                       "value": "ItemDiscountPercentage"}]),
-        step("Calculatetotalamountbyaddingitemnettotalpricesofallthelines", 4, "BusinessKnowledgeModel",
+        step("Applypricerevision", 4, "ListGroup"),
+        step("AdjustNetUnitPriceandSubtotalbyusingpricerevision", 1, "BusinessKnowledgeModel",
+             parent="Applypricerevision", action="PriceRevision",
+             params=[{"input": True, "name": "ValidStartDate", "output": False, "type": "Parameter",
+                      "value": "ItemConsumerPriceIndexDate__std"}]),
+        step("Calculatetotalamountbyaddingitemnettotalpricesofallthelines", 5, "BusinessKnowledgeModel",
              action="GroupingAndAggregatePricing"),
     ]
     body = {"id": sid, "apiName": "RLM_DefaultPricingProcedure", "name": "RLM Revenue Management Default Pricing "
