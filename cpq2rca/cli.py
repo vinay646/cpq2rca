@@ -132,6 +132,9 @@ def main(argv=None):
         print(f"Lookups resolved {lk['resolved']} of {lk['total']} | load files ready to post "
               f"{r['resolved_files']} of {len(r['files'])} | required custom fields not set: "
               f"{len(r['required_custom_fields'])}")
+        pm = r["product_match"]
+        print(f"Product codes: {pm['cpq_products']} CPQ products {pm['by_status']} | in use on live business "
+              f"{pm['in_use']} | {pm['target_only']} Revenue Cloud product codes not in CPQ")
         for g in r["catalog_gaps"][:10]:
             print(f"  to fix: {g}")
         for n in r["notes"]:

@@ -281,3 +281,24 @@ def test_web_shows_target_check(run, tmp_path):
     target.check(FolderConnector(make_rca_target(tmp_path)), runs / "demo")
     page = webapp.create_app(runs).test_client().get("/run/demo/cutover?tab=load").get_data(as_text=True)
     assert "Revenue Cloud org checked" in page and "separate org" in page
+
+
+def test_product_code_match(run, tmp_path):
+    from cpq2rca import target
+
+    d, _, _ = run
+    work = tmp_path / "w"
+    shutil.copytree(d, work)
+    tgt = make_rca_target(tmp_path, drop_pbe="SUP-STD")
+    prods = json.loads((tgt / "Product2.json").read_text())
+    gone = prods.pop(0)["ProductCode"]  # one CPQ product not built in Revenue Cloud
+    prods[0]["IsActive"] = False
+    prods.append({"Id": "01tRCAextra", "ProductCode": "RCA-ONLY", "Name": "New", "IsActive": True})
+    (tgt / "Product2.json").write_text(json.dumps(prods))
+    pm = target.check(FolderConnector(tgt), work)["product_match"]
+    st = {r["code"]: r["status"] for r in pm["rows"]}
+    assert st[gone] == "Missing" and st[prods[0]["ProductCode"]] == "Inactive in target"
+    assert st["SUP-STD"] == "No price book entry" and "Ready" in pm["by_status"]
+    assert pm["target_only"] == 1 and pm["cpq_products"] == len(st)
+    assert any(r["in_use"] for r in pm["rows"])
+    assert "Product Match" in load_workbook(work / "Target_Check.xlsx").sheetnames

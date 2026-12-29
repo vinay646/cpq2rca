@@ -166,6 +166,83 @@ def resolve(run_dir: str | Path, cat: dict, accounts: dict[str, str], same_org: 
             "resolved_files": sum(1 for f in files if f["resolved"])}
 
 
+def _in_use(run_dir: Path) -> set[str]:
+    """CPQ product ids on live subscriptions, assets and quote lines (from the transaction extract)."""
+    used = set()
+    for name, field in (("SBQQ__Subscription__c", "SBQQ__Product__c"), ("Asset", "Product2Id"),
+                        ("SBQQ__QuoteLine__c", "SBQQ__Product__c")):
+        f = run_dir / "extract" / f"txn__{name}.json"
+        if f.exists():
+            used |= {r.get(field) for r in json.loads(f.read_text()) if r.get(field)}
+    return used
+
+
+def catalog_match(products: list[dict], cat: dict, in_use: set[str]) -> dict:
+    """Every CPQ product compared with the Revenue Cloud catalog by product code:
+    found? active? a selling model of the kind it needs? an active price book entry with that model?"""
+    from .rca_fields import product_selling_model
+
+    books = [b for b in cat["Pricebook2"] if b.get("IsActive") is not False]
+    book = next((b for b in books if b.get("IsStandard")), books[0] if books else None)
+    psm_by_id = {p["Id"]: p for p in cat["ProductSellingModel"]}
+    psm = _psm_index(cat["ProductSellingModel"])
+    by_code = defaultdict(list)
+    for p in cat["Product2"]:
+        if p.get("ProductCode"):
+            by_code[_norm(p["ProductCode"])].append(p)
+    pbes = defaultdict(list)
+    for e in cat["PricebookEntry"]:
+        if e.get("IsActive") is not False and (not book or e.get("Pricebook2Id") == book["Id"]):
+            pbes[e.get("Product2Id")].append(e)
+    rows = []
+    for p in products:
+        code = p.get("ProductCode")
+        need = product_selling_model(p)
+        row = {"code": code or "", "name": p.get("Name") or "", "cpq_active": p.get("IsActive") is not False,
+               "in_use": p["Id"] in in_use, "selling_model": need["name"], "target_id": "", "status": "", "detail": ""}
+        hits = by_code.get(_norm(code)) if code else None
+        if not code:
+            row["status"], row["detail"] = "No product code", "Give it a product code in CPQ so it can be matched"
+        elif not hits:
+            row["status"], row["detail"] = "Missing", "Not in the Revenue Cloud catalog"
+        else:
+            t = next((h for h in hits if h.get("IsActive") is not False), hits[0])
+            row["target_id"] = t["Id"]
+            entries = pbes.get(t["Id"], [])
+            models = {psm_by_id[e["ProductSellingModelId"]].get("Name") for e in entries
+                      if e.get("ProductSellingModelId") in psm_by_id}
+            want = psm.get(_norm(need["name"]))
+            if len(hits) > 1:
+                row["detail"] = f"{len(hits)} products share this code in the target; "
+            if t.get("IsActive") is False:
+                row["status"] = "Inactive in target"
+                row["detail"] += "Activate it in Revenue Cloud"
+            elif not want:
+                row["status"] = "Selling model missing"
+                row["detail"] += f"No active selling model '{need['name']}' in the target"
+            elif not any(e.get("ProductSellingModelId") == want["Id"] for e in entries):
+                row["status"] = "No price book entry"
+                row["detail"] += (f"No active entry with '{want.get('Name')}' in "
+                                  f"{(book or {}).get('Name') or 'the price book'}"
+                                  + (f" (has: {', '.join(sorted(m for m in models if m))})" if models else ""))
+            else:
+                row["status"] = "Ready"
+                row["detail"] = row["detail"].rstrip("; ")
+        rows.append(row)
+    order = ["Missing", "No product code", "Selling model missing", "No price book entry", "Inactive in target",
+             "Ready"]
+    rows.sort(key=lambda r: (not r["in_use"], order.index(r["status"]), r["code"]))
+    target_codes = {_norm(c) for c in by_code}
+    cpq_codes = {_norm(p.get("ProductCode")) for p in products if p.get("ProductCode")}
+    counts = defaultdict(int)
+    for r in rows:
+        counts[r["status"]] += 1
+    return {"rows": rows, "by_status": {k: counts[k] for k in order if counts[k]},
+            "in_use": {k: sum(1 for r in rows if r["in_use"] and r["status"] == k) for k in order
+                       if any(r["in_use"] and r["status"] == k for r in rows)},
+            "cpq_products": len(rows), "target_only": len(target_codes - cpq_codes)}
+
+
 def required_fields(conn, notes: list[str]) -> list[dict]:
     """Required custom fields the target adds on the load objects, that the load files do not set."""
     out = []
@@ -214,6 +291,7 @@ def check(conn, run_dir: str | Path, target_label: str = "", logo=None) -> dict:
                 accounts.setdefault(a.get("Name"), a["Id"])
     product_codes = {p["Id"]: p.get("ProductCode") for p in ds.get("Product2")}
     res = resolve(run_dir, cat, accounts, same_org, account_names, product_codes)
+    match = catalog_match(ds.get("Product2"), cat, _in_use(run_dir))
     req = required_fields(conn, notes)
     set_fields = set()
     for p in m["payloads"]:
@@ -231,7 +309,7 @@ def check(conn, run_dir: str | Path, target_label: str = "", logo=None) -> dict:
         "lookups": {"total": len(res["values"]), "resolved": sum(1 for v in res["values"].values() if v),
                     "unresolved": [{"token": t, "reason": r} for t, r in sorted(res["unresolved"].items())]},
         "files": res["files"], "resolved_files": res["resolved_files"],
-        "catalog_gaps": res["catalog_gaps"], "required_custom_fields": req,
+        "catalog_gaps": res["catalog_gaps"], "required_custom_fields": req, "product_match": match,
     }
     (run_dir / "target_check.json").write_text(json.dumps(result, indent=1))
     write_workbook(result, run_dir / "Target_Check.xlsx", logo)
@@ -265,6 +343,8 @@ def write_workbook(result: dict, path: Path, logo=None) -> Path:
             ("Price book used", c["pricebook"] or "none found"), ("Selling models in the target", len(c["selling_models"])),
             ("Products / price book entries", f"{c['products']} / {c['price_book_entries']}"),
             ("Lookups resolved", f"{lk['resolved']} of {lk['total']}"),
+            ("CPQ products ready in Revenue Cloud",
+             f"{result['product_match']['by_status'].get('Ready', 0)} of {result['product_match']['cpq_products']}"),
             ("Load files ready to post", f"{result['resolved_files']} of {len(result['files'])}"),
             ("Required custom fields not in the load files", len(result["required_custom_fields"]))]
     for i, (k, v) in enumerate(rows, 9):
@@ -278,6 +358,11 @@ def write_workbook(result: dict, path: Path, logo=None) -> Path:
     _sheet(wb, "Load Files", ["File", "Source", "Account", "Status", "Ready to post", "Missing"],
            [(f["file"], f["source"], f["account"], f["status"], "Yes" if f["resolved"] else "No",
              "\n".join(f["missing"])) for f in result["files"]], [34, 28, 24, 10, 10, 90])
+    _sheet(wb, "Product Match", ["Product code", "Product", "Active in CPQ", "In use", "Selling model needed",
+                                 "Status", "Revenue Cloud product id", "Detail"],
+           [(r["code"], r["name"], "Yes" if r["cpq_active"] else "No", "Yes" if r["in_use"] else "No",
+             r["selling_model"], r["status"], r["target_id"], r["detail"]) for r in result["product_match"]["rows"]],
+           [18, 34, 10, 8, 20, 20, 22, 60])
     _sheet(wb, "Unresolved", ["Token", "Why"], [(u["token"], u["reason"]) for u in lk["unresolved"]], [60, 80])
     _sheet(wb, "Required Fields", ["Object", "Field", "Label", "Type"],
            [(r["object"], r["field"], r["label"], r["type"]) for r in result["required_custom_fields"]],

@@ -44,6 +44,9 @@ Values only the target org knows are tokens listed in <code>lookups.csv</code>.
 lookups resolved {{ tc.lookups.resolved }} of {{ tc.lookups.total }} &middot; files ready to post {{ tc.resolved_files }} of {{ tc.files|length }} &middot;
 required custom fields not set {{ tc.required_custom_fields|length }}.
 <a href="{{ url_for('download', name=name, fname='Target_Check.xlsx') }}">Target_Check.xlsx</a></p>
+<p class="small">Product codes: {{ tc.product_match.cpq_products }} CPQ products &middot;
+{% for k, v in tc.product_match.by_status.items() %}{{ k }} {{ v }}{% if not loop.last %} &middot; {% endif %}{% endfor %}
+(see the Product Match sheet)</p>
 {% if tc.catalog_gaps %}<ul class="small">{% for g in tc.catalog_gaps %}<li>{{ g }}</li>{% endfor %}</ul>{% endif %}</div>{% endif %}
 <div class="grid">{% for st, n in ls.by_status.items() %}<div class="card kpi"><div class="l">{{ st }}</div><div class="v">{{ n }}</div></div>{% endfor %}
 <div class="card kpi"><div class="l">Target values to look up</div><div class="v">{{ ls.lookups }}</div></div></div>
