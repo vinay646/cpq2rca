@@ -215,6 +215,53 @@ def _item_block(doc, it):
     r.font.color.rgb = _rgb("8A95A3")
 
 
+def _readiness_section(doc, rd: dict) -> None:
+    from ..transactions import DECISION_TEXT, QUOTE_TEXT
+
+    s, rec = rd["summary"], rd["recommendation"]
+    doc.add_page_break()
+    doc.add_heading("3. Cut-over readiness: contracts and open quotes", level=1)
+    as_of = rd.get("as_of", "")
+    doc.add_paragraph(
+        f"Live business in CPQ as of {as_of}. Revenue Cloud can only amend, renew and cancel assets that were "
+        "created by activating an order, so each active contract is rebuilt as one activated order from "
+        "today's position (amendments collapsed), and billing is brought forward with a catch-up run. "
+        "Open quotes are closed before a quote freeze or recreated so they are repriced.")
+    p = doc.add_paragraph()
+    r = p.add_run(f"Recommended cut-over: option {rec['option']} - {rec['title']}")
+    r.bold = True
+    r.font.color.rgb = _rgb(NAVY)
+    for w in rec["why"]:
+        doc.add_paragraph(w, style="List Bullet")
+    money = f"{s['net_value']:,.2f}" + (f" {s['currencies'][0]}" if len(s["currencies"]) == 1 else "")
+    doc.add_paragraph(f"{s['contracts']:,} active contract(s), {s['subscriptions']:,} active subscription record(s) "
+                      f"collapsed to {s['lines']:,} line(s), net value {money}; {s['assets']:,} owned asset(s).")
+
+    doc.add_heading("Decision per contract", level=2)
+    _table(doc, ["Decision", "Contracts", "What happens"],
+           [(d, n, DECISION_TEXT[d]) for d, n in s["by_decision"].items() if n], widths=[4.2, 2, 10.8])
+    attention = [c for c in rd["contracts"] if c["decision"] != "Migrate automatically"]
+    if attention:
+        doc.add_heading("Contracts that need attention", level=2)
+        _table(doc, ["Contract", "Account", "Ends", "Lines", "Net value", "Decision", "Why"],
+               [(c["number"], c["account"], c["end"] or "Evergreen", c["lines"], f"{c['net_value']:,.0f}",
+                 c["decision"], "; ".join(c["reasons"])) for c in attention[:60]],
+               widths=[2.2, 3, 2, 1.2, 2, 2.8, 5.3], font=8)
+        if len(attention) > 60:
+            doc.add_paragraph(f"First 60 of {len(attention)}; the full list is in the Excel workbook.")
+
+    if s["quotes"]:
+        doc.add_heading("Open quotes", level=2)
+        _table(doc, ["Action", "Quotes", "Meaning"],
+               [(a, n, QUOTE_TEXT[a]) for a, n in s["by_action"].items() if n], widths=[5, 1.8, 10.2])
+        todo = [q for q in rd["quotes"] if not q["action"].startswith("Archive")]
+        if todo:
+            _table(doc, ["Quote", "Account", "Type", "Status", "Lines", "Expires", "Action", "Notes"],
+                   [(q["name"], q["account"], q["type"], q["status"], q["lines"], q["expires"], q["action"],
+                     "; ".join(q["notes"])) for q in todo[:60]],
+                   widths=[2, 2.8, 1.8, 1.8, 1.1, 2, 3, 3], font=8)
+
+
 def write_configuration_document(result: dict, path: str | Path, logo=None) -> Path:
     path = Path(path)
     s, items = result["summary"], result["items"]
@@ -277,6 +324,12 @@ def write_configuration_document(result: dict, path: str | Path, logo=None) -> P
         ("Configuration items explained", s["items"]),
         *([("Standard CPQ buttons excluded (retired)", s["standard_actions_excluded"])]
           if s.get("standard_actions_excluded") else []),
+        *([("Active contracts / open quotes to act on",
+            f"{result['transactions']['summary']['contracts']:,} / "
+            f"{result['transactions']['summary']['quotes_to_recreate']:,}"),
+           ("Recommended cut-over", f"Option {result['transactions']['recommendation']['option']}: "
+                                    f"{result['transactions']['recommendation']['title']}")]
+          if result.get("transactions") else []),
         ("Products (active / total)", f"{s['active_products']} / {s['products']}"),
         ("CPQ configuration records extracted", f"{s['total_records']:,}"),
         ("Indicative configuration effort", f"{s['effort_days']} person-days ({s['effort_hours']} h)"),
@@ -327,8 +380,14 @@ def write_configuration_document(result: dict, path: str | Path, logo=None) -> P
     else:
         doc.add_paragraph("No issues detected.")
 
-    # ----------------------------------------------------- config by category
+    # ---------------------------------------------------- cut-over readiness
     n = 3
+    rd = result.get("transactions")
+    if rd:
+        _readiness_section(doc, rd)
+        n = 4
+
+    # ----------------------------------------------------- config by category
     for cat in CATEGORY_ORDER:
         cat_items = [it for it in items if it["category"] == cat]
         if not cat_items:

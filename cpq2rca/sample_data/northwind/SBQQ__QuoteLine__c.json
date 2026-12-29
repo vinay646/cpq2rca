@@ -1,0 +1,123 @@
+[
+  {
+    "Id": "a465g0000000001AAA",
+    "Name": "QL-00001",
+    "SBQQ__Quote__c": "a455g0000000001AAA",
+    "SBQQ__Product__c": "01t5g0000000005AAA",
+    "SBQQ__Quantity__c": 1,
+    "SBQQ__NetPrice__c": 2500,
+    "SBQQ__NetTotal__c": 2500,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  },
+  {
+    "Id": "a465g0000000002AAA",
+    "Name": "QL-00002",
+    "SBQQ__Quote__c": "a455g0000000001AAA",
+    "SBQQ__Product__c": "01t5g0000000006AAA",
+    "SBQQ__Quantity__c": 40,
+    "SBQQ__NetPrice__c": 600,
+    "SBQQ__NetTotal__c": 24000,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  },
+  {
+    "Id": "a465g0000000003AAA",
+    "Name": "QL-00003",
+    "SBQQ__Quote__c": "a455g0000000002AAA",
+    "SBQQ__Product__c": "01t5g0000000005AAA",
+    "SBQQ__Quantity__c": 1,
+    "SBQQ__NetPrice__c": 2400,
+    "SBQQ__NetTotal__c": 2400,
+    "SBQQ__SegmentIndex__c": 1,
+    "SBQQ__SegmentKey__c": "MDQ-Q"
+  },
+  {
+    "Id": "a465g0000000004AAA",
+    "Name": "QL-00004",
+    "SBQQ__Quote__c": "a455g0000000002AAA",
+    "SBQQ__Product__c": "01t5g0000000005AAA",
+    "SBQQ__Quantity__c": 1,
+    "SBQQ__NetPrice__c": 2520,
+    "SBQQ__NetTotal__c": 2520,
+    "SBQQ__SegmentIndex__c": 2,
+    "SBQQ__SegmentKey__c": "MDQ-Q"
+  },
+  {
+    "Id": "a465g0000000005AAA",
+    "Name": "QL-00005",
+    "SBQQ__Quote__c": "a455g0000000003AAA",
+    "SBQQ__Product__c": "01t5g0000000004AAA",
+    "SBQQ__Quantity__c": 20,
+    "SBQQ__NetPrice__c": 1100,
+    "SBQQ__NetTotal__c": 22000,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  },
+  {
+    "Id": "a465g0000000006AAA",
+    "Name": "QL-00006",
+    "SBQQ__Quote__c": "a455g0000000004AAA",
+    "SBQQ__Product__c": "01t5g0000000004AAA",
+    "SBQQ__Quantity__c": 40,
+    "SBQQ__NetPrice__c": 1050,
+    "SBQQ__NetTotal__c": 42000,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  },
+  {
+    "Id": "a465g0000000007AAA",
+    "Name": "QL-00007",
+    "SBQQ__Quote__c": "a455g0000000004AAA",
+    "SBQQ__Product__c": "01t5g0000000011AAA",
+    "SBQQ__Quantity__c": 1,
+    "SBQQ__NetPrice__c": 4800,
+    "SBQQ__NetTotal__c": 4800,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  },
+  {
+    "Id": "a465g0000000008AAA",
+    "Name": "QL-00008",
+    "SBQQ__Quote__c": "a455g0000000005AAA",
+    "SBQQ__Product__c": "01t5g0000000010AAA",
+    "SBQQ__Quantity__c": 2,
+    "SBQQ__NetPrice__c": 3500,
+    "SBQQ__NetTotal__c": 7000,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  },
+  {
+    "Id": "a465g0000000009AAA",
+    "Name": "QL-00009",
+    "SBQQ__Quote__c": "a455g0000000006AAA",
+    "SBQQ__Product__c": "01t5g0000000004AAA",
+    "SBQQ__Quantity__c": 5,
+    "SBQQ__NetPrice__c": 1200,
+    "SBQQ__NetTotal__c": 6000,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  },
+  {
+    "Id": "a465g0000000010AAA",
+    "Name": "QL-00010",
+    "SBQQ__Quote__c": "a455g0000000007AAA",
+    "SBQQ__Product__c": "01t5g0000000008AAA",
+    "SBQQ__Quantity__c": 1,
+    "SBQQ__NetPrice__c": 1500,
+    "SBQQ__NetTotal__c": 1500,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  },
+  {
+    "Id": "a465g0000000011AAA",
+    "Name": "QL-00011",
+    "SBQQ__Quote__c": "a455g0000000009AAA",
+    "SBQQ__Product__c": "01t5g0000000009AAA",
+    "SBQQ__Quantity__c": 3,
+    "SBQQ__NetPrice__c": 1800,
+    "SBQQ__NetTotal__c": 5400,
+    "SBQQ__SegmentIndex__c": null,
+    "SBQQ__SegmentKey__c": null
+  }
+]

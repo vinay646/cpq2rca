@@ -1,6 +1,7 @@
 {
   "org_id": "00D5g0000000NWCAA2",
   "org_name": "Northwind Cloud (synthetic demo)",
+  "data_as_of": "2026-12-01",
   "edition": "Enterprise Edition",
   "is_sandbox": true,
   "packages": [

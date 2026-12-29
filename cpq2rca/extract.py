@@ -7,6 +7,8 @@ Output (run_dir/extract/):
                        file checksums
     _schema.json       custom fields on quote, product and order objects
     _automation.json   Flows, Apex triggers and validation rules on CPQ objects
+    txn__*.json        active contracts, subscriptions and assets, open quotes
+                       (see transactions.py; skip with transaction_detail=False)
 
 A failure on one object (permissions, query error, timeout) is recorded in the
 manifest as status "error" and the extract carries on with the other objects.
@@ -29,7 +31,7 @@ log = logging.getLogger(__name__)
 
 
 def extract(conn: Connector, run_dir: str | Path, include_inactive_products: bool = True,
-            progress=None) -> dict:
+            progress=None, transaction_detail: bool = True) -> dict:
     run_dir = Path(run_dir)
     out = run_dir / "extract"
     out.mkdir(parents=True, exist_ok=True)
@@ -69,6 +71,9 @@ def extract(conn: Connector, run_dir: str | Path, include_inactive_products: boo
     _extract_automation(conn, out, manifest)
 
     _extract_lookup_objects(conn, out, manifest, progress)
+    if transaction_detail:
+        from .transactions import extract_detail
+        extract_detail(conn, out, manifest, progress)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
     return manifest
 

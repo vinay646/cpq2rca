@@ -353,6 +353,24 @@ def create_app(runs_dir="runs", password: str | None = None,
         r = load(name)
         return render_template("findings.html", name=name, r=r, s=r["summary"])
 
+    @app.route("/run/<name>/cutover")
+    def cutover(name):
+        from ..transactions import DECISION_TEXT, QUOTE_TEXT
+
+        r = load(name)
+        tabs = [{"key": "contracts", "label": "Contracts"}, {"key": "quotes", "label": "Open quotes"},
+                {"key": "lines", "label": "Contract lines"}, {"key": "assets", "label": "Owned assets"}]
+        rd = r.get("transactions")
+        if rd:
+            for t in tabs:
+                t["count"] = len(rd[t["key"]])
+        tab = request.args.get("tab")
+        if tab not in {t["key"] for t in tabs}:
+            tab = "contracts"
+        decision = request.args.get("decision", "")
+        return render_template("cutover.html", name=name, r=r, s=r["summary"], rd=rd, tabs=tabs, tab=tab,
+                               decision=decision, DECISION_TEXT=DECISION_TEXT, QUOTE_TEXT=QUOTE_TEXT)
+
     @app.route("/run/<name>/fields")
     def fields(name):
         r = load(name)

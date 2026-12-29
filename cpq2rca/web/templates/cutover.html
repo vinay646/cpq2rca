@@ -1,0 +1,44 @@
+{% extends "base.html" %}{% block title %}Cut-over{% endblock %}{% block body %}
+<h1>Cut-over readiness</h1>
+{% if not rd %}
+<div class="card"><p>This run has no transaction detail. Re-run the extract with this version of the tool
+(without <code>--no-transactions</code>) to see a decision for every active contract and open quote.</p></div>
+{% else %}{% set ts = rd.summary %}
+<div class="sub">Live business in CPQ as of {{ rd.as_of }}. Each active contract is rebuilt as one activated
+Revenue Cloud order from today's position, because Revenue Cloud can only amend, renew and cancel assets created by an order.</div>
+<div class="card"><p><b>Recommended: option {{ rd.recommendation.option }} &ndash; {{ rd.recommendation.title }}</b></p>
+<ul>{% for w in rd.recommendation.why %}<li>{{ w }}</li>{% endfor %}</ul>
+<p class="small muted">{{ ts.contracts }} contracts &middot; {{ ts.subscriptions }} subscription records collapsed to {{ ts.lines }} lines &middot;
+net value {{ '{:,.2f}'.format(ts.net_value) }} {{ ts.currencies|join('/') }} &middot; {{ ts.assets }} owned assets</p></div>
+<nav class="tabs">{% for t in tabs %}<a href="{{ url_for('cutover', name=name, tab=t.key) }}" class="{{ 'on' if t.key == tab }}">{{ t.label }} <span class="n">{{ t.count }}</span></a>{% endfor %}</nav>
+
+{% if tab == 'contracts' %}
+<div class="filters"><a href="{{ url_for('cutover', name=name) }}" class="{{ 'on' if not decision }}">All</a>
+{% for d, n in ts.by_decision.items() if n %}<a href="{{ url_for('cutover', name=name, decision=d) }}" class="{{ 'on' if d == decision }}" title="{{ DECISION_TEXT[d] }}">{{ d }} ({{ n }})</a>{% endfor %}</div>
+{% if decision %}<p class="small muted">{{ DECISION_TEXT[decision] }}</p>{% endif %}
+<div class="tbl"><table><tr><th>Contract</th><th>Account</th><th>Ends</th><th>Lines</th><th>Net value</th><th>Decision</th><th>Why</th></tr>
+{% for c in rd.contracts if not decision or c.decision == decision %}<tr><td>{{ c.number }}</td><td>{{ c.account }}</td>
+<td>{{ c.end or 'Evergreen' }}{% if c.days_left is not none and c.days_left <= 90 %} <span class="small muted">({{ c.days_left }} d)</span>{% endif %}</td>
+<td>{{ c.lines }}</td><td>{{ '{:,.0f}'.format(c.net_value) }}</td><td>{{ c.decision }}</td><td class="small">{{ c.reasons|join('; ') }}</td></tr>{% endfor %}</table></div>
+
+{% elif tab == 'quotes' %}
+<div class="tbl"><table><tr><th>Action</th><th>Quotes</th><th>Meaning</th></tr>
+{% for a, n in ts.by_action.items() if n %}<tr><td>{{ a }}</td><td>{{ n }}</td><td class="small">{{ QUOTE_TEXT[a] }}</td></tr>{% endfor %}</table></div>
+<div class="tbl"><table><tr><th>Quote</th><th>Account</th><th>Type</th><th>Status</th><th>Lines</th><th>Net amount</th><th>Expires</th><th>Opportunity</th><th>Action</th><th>Notes</th></tr>
+{% for q in rd.quotes %}<tr><td>{{ q.name }}</td><td>{{ q.account }}</td><td>{{ q.type }}</td><td>{{ q.status }}</td><td>{{ q.lines }}</td>
+<td>{{ '{:,.0f}'.format(q.net_amount) }}</td><td>{{ q.expires }}</td><td class="small">{{ q.opportunity }}{% if q.opportunity_stage %} ({{ q.opportunity_stage }}){% endif %}</td>
+<td>{{ q.action }}</td><td class="small">{{ q.notes|join('; ') }}</td></tr>{% endfor %}</table></div>
+
+{% elif tab == 'lines' %}
+<div class="sub">Subscription lines after amendments are collapsed: these become the order items of each contract's migration order.</div>
+<div class="tbl"><table><tr><th>Contract</th><th>Account</th><th>Product</th><th>Quantity</th><th>Net value</th><th>Start</th><th>End</th><th>Price step</th><th>CPQ records</th></tr>
+{% for l in rd.lines %}<tr><td>{{ l.contract }}</td><td>{{ l.account }}</td><td>{{ l.product }}</td><td>{{ '%g'|format(l.quantity) }}</td>
+<td>{{ '{:,.0f}'.format(l.net_value) }}</td><td>{{ l.start }}</td><td>{{ l.end or 'Evergreen' }}</td><td>{{ l.segment }}</td><td>{{ l.source_records }}</td></tr>{% endfor %}</table></div>
+
+{% else %}
+<div class="sub">Products owned outright (one-time sales). They are added to the account's migration order with a one-time selling model.</div>
+<div class="tbl"><table><tr><th>Asset</th><th>Account</th><th>Product</th><th>Quantity</th><th>Status</th><th>Decision</th></tr>
+{% for a in rd.assets %}<tr><td>{{ a.name }}</td><td>{{ a.account }}</td><td>{{ a.product }}</td><td>{{ '%g'|format(a.quantity) }}</td><td>{{ a.status }}</td><td>{{ a.decision }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -48,3 +48,6 @@ button.link{background:none;color:var(--navy);padding:0;border:none;text-decorat
 .tabs .n{display:inline-block;background:var(--light);color:var(--navy);border-radius:10px;padding:0 7px;font-size:12px;margin-left:4px}
 a.card{display:block;color:inherit}a.card:hover{text-decoration:none;border-color:var(--blue)}
 .readiness .kpi.bad .v{color:var(--redesign)}.readiness .kpi.good .v{color:var(--direct)}
+div.filters{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}
+div.filters a{padding:4px 10px;border:1px solid var(--line);border-radius:14px;font-size:13px;text-decoration:none;color:inherit}
+div.filters a.on{background:var(--navy);border-color:var(--navy);color:#fff}

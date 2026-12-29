@@ -1,12 +1,12 @@
 {
-  "SBQQ__Quote__c": 4210,
-  "SBQQ__QuoteLine__c": 38122,
-  "Contract": 812,
-  "SBQQ__Subscription__c": 6940,
-  "Asset": 2210,
-  "SBQQ__Quote__c.last_12_months": 1380,
-  "SBQQ__QuoteLine__c.last_12_months": 12904,
-  "Contract.active": 455,
-  "SBQQ__Subscription__c.active": 3870,
-  "Asset.active": 1620
+  "SBQQ__Quote__c": 9,
+  "SBQQ__QuoteLine__c": 11,
+  "Contract": 9,
+  "SBQQ__Subscription__c": 17,
+  "Asset": 4,
+  "SBQQ__Quote__c.last_12_months": 9,
+  "SBQQ__QuoteLine__c.last_12_months": 11,
+  "Contract.active": 8,
+  "SBQQ__Subscription__c.active": 15,
+  "Asset.active": 3
 }
