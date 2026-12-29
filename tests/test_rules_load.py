@@ -43,8 +43,12 @@ def test_translation(work):
     assert "has no product" in it["Product rule Region-specific add-ons"]["notes"][0]  # condition now translates
     assert "virtual quote root" in it["Product rule Partner discount cap"]["notes"][0]
     assert tr["counts"] == {"Translated": 7, "Partly": 1, "Manual": 5}
-    ent = next(m for m in tr["models"] if m["bundle"] == "BND-ENT")
+    # BND-ENT and BND-PRO share 9 component products: Revenue Cloud allows a product in one active model only
+    assert [m["bundle"] for m in tr["models"]] == ["BND-EDGE", "BND-ENT + BND-PRO"]
+    ent = next(m for m in tr["models"] if "BND-ENT" in m["bundle"])
+    assert ent["api_name"] == "CPQ_BNDENT_BNDPRO" and len(ent["parts"]) == 2
     assert ent["cml"].count("relation ") == len(ent["relations"]) and "type SUPPREM : LineItem;" in ent["cml"]
+    assert ent["cml"].count("type SUPPREM : LineItem;") == 1 and ent["cml"].count("type LineItem;") == 1
 
 
 def test_create_and_rollback_on_practice_org(work, capsys):
@@ -54,11 +58,11 @@ def test_create_and_rollback_on_practice_org(work, capsys):
     main(["rules", "plan", "--out", str(work)])
     assert "constraint model(s)" in capsys.readouterr().out
     assert "Rules" in load_workbook(work / "rules" / "Product_Rules_Plan.xlsx").sheetnames
-    assert (work / "rules" / "CPQ_BNDENT.cml").exists()
+    assert (work / "rules" / "CPQ_BNDENT_BNDPRO.cml").exists()
     r = rules_load.apply(FolderConnector(org), Dataset(work), work)
-    assert r["errors"] == [] and r["created"]["Active models"] == 3
+    assert r["errors"] == [] and r["created"]["Active models"] == 2
     sets = json.loads((org / "ExpressionSet.json").read_text())
-    assert {s["ApiName"] for s in sets} == {"CPQ_BNDENT", "CPQ_BNDPRO", "CPQ_BNDEDGE"}
+    assert {s["ApiName"] for s in sets} == {"CPQ_BNDENT_BNDPRO", "CPQ_BNDEDGE"}
     assert all(s["Description"].startswith("cpq2rca:") and s["UsageType"] == "Constraint" for s in sets)
     esc = json.loads((org / "ExpressionSetConstraintObj.json").read_text())
     prc = {p["Id"] for p in json.loads((org / "ProductRelatedComponent.json").read_text())}
@@ -70,7 +74,7 @@ def test_create_and_rollback_on_practice_org(work, capsys):
     again = rules_load.apply(FolderConnector(org), Dataset(work), work)  # no duplicates
     assert again["created"] == {} and all("earlier load" in e["error"] for e in again["errors"])
     rb = rules_load.rollback(FolderConnector(org), work)
-    assert rb["errors"] == [] and rb["deleted"]["ExpressionSet"] == 3
+    assert rb["errors"] == [] and rb["deleted"]["ExpressionSet"] == 2
     for f in ("ExpressionSet", "ExpressionSetConstraintObj", "ExpressionSetVersion", "ExpressionSetDefinitionVersion"):
         assert json.loads((org / f"{f}.json").read_text()) == [], f
 
@@ -80,7 +84,7 @@ def test_catalog_rollback_removes_rules_first(work):
     catalog_load.apply(FolderConnector(org), Dataset(work), work)
     rules_load.apply(FolderConnector(org), Dataset(work), work)
     r = catalog_load.rollback(FolderConnector(org), work)
-    assert r["errors"] == [] and r["deleted"]["ExpressionSet"] == 3
+    assert r["errors"] == [] and r["deleted"]["ExpressionSet"] == 2
     assert json.loads((org / "Product2.json").read_text()) == []
 
 
@@ -161,7 +165,7 @@ def test_attribute_rules_translate(work):
     assert it["Product rule No APAC with migration"]["cml"] == [
         'constraint(!((Data_Migration_Required == true) && (Deployment_Region == "APAC")), '
         '"Data migration is not offered in APAC.");']
-    ent = next(m for m in tr["models"] if m["bundle"] == "BND-ENT")["cml"]
+    ent = next(m for m in tr["models"] if "BND-ENT" in m["bundle"])["cml"]
     assert "boolean Data_Migration_Required;" in ent and 'string Deployment_Region = ["US", "EU", "APAC"];' in ent
 
 
@@ -261,3 +265,19 @@ def test_expression_set_fields_the_org_lacks_are_not_sent(work):
     r = rules_load.apply(FolderConnector(org), Dataset(work), work)
     assert r["errors"] == []
     assert all("ResourceInitializationType" not in s for s in json.loads((org / "ExpressionSet.json").read_text()))
+
+
+def test_practice_org_refuses_a_product_in_two_active_models(work):
+    """Live finding, enforced offline: a model whose products are in another active model does not activate."""
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    catalog_load.apply(conn, Dataset(work), work)
+    real = rules_load._group
+    rules_load._group = lambda models, built: [{**m, "parts": [{"bundle_id": m["bundle_id"], "bundle": m["bundle"],
+                                                                 "type": m["type"], "relations": m["relations"]}]}
+                                               for m in models]  # the old one-model-per-bundle behaviour
+    try:
+        r = rules_load.apply(conn, Dataset(work), work)
+    finally:
+        rules_load._group = real
+    assert any("included in other active models" in e["error"] for e in r["errors"])

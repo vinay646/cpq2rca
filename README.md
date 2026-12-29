@@ -273,7 +273,8 @@ cpq2rca rules apply    --out runs/<run> --target sf:<rca-org-alias>   # creates 
 cpq2rca rules rollback --out runs/<run> --target sf:<rca-org-alias>   # deactivates and deletes them
 ```
 
-One constraint model per CPQ bundle (load the catalog first: the model's product and component
+One constraint model per CPQ bundle; bundles that share component products share one model, because Revenue
+Cloud allows a product in only one active model (load the catalog first: the model's product and component
 associations point at the records the catalog load created). Option constraints (exclusion, dependency),
 validation rules, alert rules and selection rules (add, remove) on bundle components are translated to CML;
 conditions on component product codes, component quantities, summary variables that sum component
