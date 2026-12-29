@@ -394,8 +394,26 @@ def create_app(runs_dir="runs", password: str | None = None,
     # ------------------------------------------------- step actions against the Revenue Cloud org
     STEP_ACTIONS = {"resolve": "Check the Revenue Cloud org", "catalog_plan": "Plan the catalog load",
                     "catalog_apply": "Create the catalog in Revenue Cloud",
-                    "catalog_rollback": "Roll back the catalog", "reconcile": "Reconcile"}
-    WRITES = {"catalog_apply", "catalog_rollback"}
+                    "catalog_rollback": "Roll back the catalog (and its product rules)",
+                    "rules_plan": "Translate the product rules", "rules_apply": "Create the constraint models",
+                    "rules_rollback": "Roll back the constraint models", "reconcile": "Reconcile"}
+    WRITES = {"catalog_apply", "catalog_rollback", "rules_apply", "rules_rollback"}
+
+    @app.route("/run/<name>/rules")
+    def rules_page(name):
+        from .. import rules_load
+        from ..model import Dataset
+
+        r = load(name)
+        tr = rules_load.translate(Dataset(run_path(name)))
+        last = read_json(run_path(name) / "rules" / "last_result.json")
+        return render_template("rules.html", name=name, r=r, s=r["summary"], tr=tr, last=last)
+
+    def read_json(p: Path):
+        try:
+            return json.loads(p.read_text()) if p.exists() else None
+        except ValueError:
+            return None
 
     def read_target(name: str) -> dict | None:
         f = run_path(name) / "target.json"
@@ -477,7 +495,7 @@ def create_app(runs_dir="runs", password: str | None = None,
             import contextlib
             import io
 
-            from .. import catalog_load, reconcile, target
+            from .. import catalog_load, reconcile, rules_load, target
             from ..model import Dataset
             job = JOBS[key]
             buf = io.StringIO()
@@ -497,6 +515,18 @@ def create_app(runs_dir="runs", password: str | None = None,
                         catalog_load.write_plan(conn, Dataset(base), base, t["label"])
                         job["log"].append(f"Created: {r['created']}")
                         job["log"] += [f"error: {e['object']} {e['source']}: {e['error']}" for e in r["errors"][:50]]
+                    elif action == "rules_plan":
+                        r = rules_load.write_plan(Dataset(base), base)
+                        job["log"].append(f"{r['models']} constraint model(s); rules {r['counts']}")
+                    elif action == "rules_apply":
+                        rules_load.write_plan(Dataset(base), base)
+                        r = rules_load.apply(conn, Dataset(base), base, t["label"])
+                        job["log"].append(f"Created: {r['created']}")
+                        job["log"] += [f"error: {e['source']}: {e['error']}" for e in r["errors"][:50]]
+                    elif action == "rules_rollback":
+                        r = rules_load.rollback(conn, base, t["label"])
+                        job["log"].append(f"Deleted: {r['deleted']}")
+                        job["log"] += [f"error: {e['object']} {e['id']}: {e['error']}" for e in r["errors"][:50]]
                     elif action == "catalog_rollback":
                         r = catalog_load.rollback(conn, base, t["label"])
                         catalog_load.write_plan(conn, Dataset(base), base, t["label"])
@@ -551,7 +581,7 @@ def create_app(runs_dir="runs", password: str | None = None,
                         z.write(f, f"load/{f.relative_to(base / 'load')}")
             buf.seek(0)
             return send_file(buf, as_attachment=True, download_name=f"{name}-load-files.zip")
-        if fname in ("catalog/Catalog_Load_Plan.xlsx",) and (base / fname).is_file():
+        if fname in ("catalog/Catalog_Load_Plan.xlsx", "rules/Product_Rules_Plan.xlsx") and (base / fname).is_file():
             return send_file(base / fname, as_attachment=True)
         if fname not in allowed:
             abort(404)

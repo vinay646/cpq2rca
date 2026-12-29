@@ -243,6 +243,8 @@ buttons to check the org, plan, create and roll back the catalog. Choose the Rev
 the **practice org** (offline, inside the run folder: safe to try everything), your connected Salesforce
 org, or (admin / local) a Salesforce CLI alias. Create and roll back ask for confirmation.
 
+![Migration steps page](docs/images/migration-steps.png)
+
 ```bash
 cpq2rca catalog plan     --out runs/<run> --target sf:<rca-org-alias>   # read-only: Catalog_Load_Plan.xlsx
 cpq2rca catalog apply    --out runs/<run> --target sf:<rca-org-alias>   # creates the records
@@ -258,6 +260,27 @@ marker in the org and deletes components, groups, price book entries, options an
 selling models this run folder's ledgers created, if nothing uses them any more. In the GitHub workflow, set
 `catalog_action` (needs `rca_auth_secret`). Product rules, option constraints, price rules, discount
 schedules and block prices are not loaded yet.
+
+## Product rules into Revenue Cloud (constraint models, with rollback)
+
+```bash
+cpq2rca rules plan     --out runs/<run>                               # translation + CML, no org needed
+cpq2rca rules apply    --out runs/<run> --target sf:<rca-org-alias>   # creates and activates the models
+cpq2rca rules rollback --out runs/<run> --target sf:<rca-org-alias>   # deactivates and deletes them
+```
+
+One constraint model per CPQ bundle (load the catalog first: the model's product and component
+associations point at the records the catalog load created). Option constraints (exclusion, dependency),
+validation rules, alert rules and selection rules (add, remove) on bundle components are translated to CML;
+conditions on component product codes, component quantities and summary variables that sum component
+quantity are supported. Filter rules, quote-scope rules, conditions on quote / quote line / configuration
+attribute fields and show / hide / enable / disable actions are listed for manual rebuild with the reason.
+Output: `rules/Product_Rules_Plan.xlsx`, one `.cml` file per model, and the web **Product rules** page.
+Creating follows the Salesforce Labs recipe (ExpressionSet with UsageType Constraint, context definition,
+Type and Port associations, model text, activation through the constraint-version resource, which is what
+compiles the model: a syntax problem shows up as an activation error). Created sets carry
+`Description = cpq2rca:<CPQ bundle id>`; rollback (and catalog rollback, which runs it first) removes them.
+Always try each rule in the Revenue Cloud configurator after creating.
 
 ## RCA schema
 

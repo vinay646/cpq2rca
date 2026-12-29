@@ -69,7 +69,30 @@ class FolderConnector(Connector):
             recs.append({"Id": rid, **r})
             out.append({"id": rid, "success": True, "errors": []})
         self._save(sobject, recs)
+        if sobject == "ExpressionSet":  # like the org: a set comes with its definition and first version
+            for (rid, r) in [(o["id"], rec) for o, rec in zip(out, records)]:
+                api = r.get("ApiName")
+                self._add("ExpressionSetDefinition", {"Id": f"9QA{rid}", "DeveloperName": api, "_set": rid})
+                self._add("ExpressionSetVersion", {"Id": f"9QL{rid}", "ApiName": f"{api}_V1", "ExpressionSetId": rid,
+                                                   "IsActive": False, "_set": rid})
+                self._add("ExpressionSetDefinitionVersion", {"Id": f"9QB{rid}", "DeveloperName": f"{api}_V1",
+                                                             "ConstraintModel": None, "_set": rid})
         return out
+
+    def _add(self, sobject: str, rec: dict) -> None:
+        try:
+            recs = list(self._load(sobject))
+        except ObjectNotFound:
+            recs = []
+        self._save(sobject, recs + [rec])
+
+    def set_constraint_status(self, expression_set_id: str, version_id: str, status: str) -> tuple[bool, str]:
+        recs = self._load("ExpressionSetVersion")
+        for v in recs:
+            if v["Id"] == version_id:
+                v["IsActive"] = status == "Active"
+        self._save("ExpressionSetVersion", recs)
+        return True, ""
 
     def update(self, sobject: str, records: list[dict]) -> list[dict]:
         recs = self._load(sobject)
@@ -81,6 +104,9 @@ class FolderConnector(Connector):
 
     def delete(self, ids: list[str]) -> list[dict]:
         gone = set(ids)
+        for f in self.folder.glob("*.json"):  # records created with a deleted set go with it
+            if not f.name.startswith("_"):
+                gone |= {r["Id"] for r in self._load(f.stem) if r.get("_set") in gone}
         for f in self.folder.glob("*.json"):
             if f.name.startswith("_"):
                 continue

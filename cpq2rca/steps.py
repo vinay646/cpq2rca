@@ -91,19 +91,38 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
     # 4. Product rules, 5. Pricing (not built yet)
     nr = sum(counts.get(o, 0) for o in ("SBQQ__ProductRule__c", "SBQQ__OptionConstraint__c",
                                          "SBQQ__ConfigurationRule__c"))
-    out.append({"key": "rules", "title": "Product rules (Revenue Cloud constraint rules)",
-                "status": LOCKED if not catalog_done else NOT_BUILT,
-                "summary": f"{nr} CPQ product rule / option constraint item(s) to rebuild as constraint model rules.",
-                "next": "Needs the catalog loaded (step 3)." if not catalog_done else
-                        "The tool explains each rule today; creating them in Revenue Cloud is the next build.",
-                "links": [("Configuration", "items")]})
+    r_plan = _read(run_dir / "rules" / "plan.json")
+    r_last = _read(run_dir / "rules" / "last_result.json")
+    links = [("Rule translation", "rules_page")]
+    if r_plan:
+        links.append(("Product_Rules_Plan.xlsx", "file:rules/Product_Rules_Plan.xlsx"))
+    if not catalog_done:
+        st, summ, nxt = LOCKED, f"{nr} CPQ product rule / option constraint record(s).", "Needs the catalog loaded (step 3)."
+    elif r_last and r_last.get("action") == "apply":
+        c = r_last.get("created") or {}
+        st = DONE if c.get("Active models") and not r_last["errors"] else ATTENTION
+        summ = (f"Loaded {r_last['at'][:10]}: {c.get('Active models', 0)} active constraint model(s), "
+                f"{c.get('ExpressionSetConstraintObj', 0)} product associations, {len(r_last['errors'])} error(s).")
+        nxt = ("Open a bundle in the Revenue Cloud configurator and try each rule. To test again: roll back, then "
+               "create." if st == DONE else "Fix the errors shown, roll back and create again.")
+    else:
+        tc = (r_plan or {}).get("counts") or {}
+        st = NEXT
+        summ = (f"Plan ready: {len((r_plan or {}).get('models', []))} constraint model(s); rules translated "
+                f"{tc.get('Translated', 0)}, partly {tc.get('Partly', 0)}, manual {tc.get('Manual', 0)}."
+                if r_plan else f"{nr} CPQ product rule / option constraint record(s) to translate.")
+        if r_last and r_last.get("action") == "rollback":
+            summ += f" Rolled back {r_last['at'][:10]}."
+        nxt = "Plan, read the translation, then create the constraint models in Revenue Cloud."
+    out.append({"key": "rules", "title": "Product rules (Revenue Cloud constraint models)", "status": st,
+                "summary": summ, "next": nxt, "links": links})
     npr = sum(counts.get(o, 0) for o in ("SBQQ__PriceRule__c", "SBQQ__DiscountSchedule__c", "SBQQ__BlockPrice__c",
                                           "SBQQ__ContractedPrice__c"))
     out.append({"key": "pricing", "title": "Pricing procedure (price rules, discount schedules, block prices)",
                 "status": LOCKED if not catalog_done else NOT_BUILT,
-                "summary": f"{npr} CPQ pricing item(s) to rebuild in the pricing procedure and price adjustment schedules.",
+                "summary": f"{npr} CPQ pricing record(s) to rebuild in the pricing procedure and price adjustment schedules.",
                 "next": "Needs the catalog loaded (step 3)." if not catalog_done else
-                        "The tool explains each item today; creating them in Revenue Cloud follows the product rules.",
+                        "The tool explains each item today; creating the pricing procedure is the next build.",
                 "links": [("Configuration", "items")]})
 
     # 6. Contracts and open quotes

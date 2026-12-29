@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block title %}Product rules{% endblock %}{% block body %}
+<h1>Product rules &rarr; Revenue Cloud constraint models</h1>
+<div class="sub">One constraint model per CPQ bundle. Each CPQ rule is shown with the Revenue Cloud rule (CML) it becomes,
+or why it needs to be rebuilt by hand. <a href="{{ url_for('steps_page', name=name) }}">Back to Migration steps</a></div>
+<div class="grid">{% for k, v in tr.counts.items() %}<div class="card kpi"><div class="l">{{ k }}</div><div class="v">{{ v }}</div></div>{% endfor %}
+<div class="card kpi"><div class="l">Constraint models</div><div class="v">{{ tr.models|length }}</div></div></div>
+{% if last %}<div class="card"><b>Last {{ last.action }}</b> {{ last.at|nicedate }} on {{ last.target }}:
+{% if last.action == 'apply' %}created {{ last.created }}{% else %}deleted {{ last.deleted }}{% endif %}
+{% for e in last.errors %}<div class="small sev-High">{{ e.source or e.object }}: {{ e.error }}</div>{% endfor %}</div>{% endif %}
+{% for m in tr.all_models %}{% if m['items'] %}
+<h2>{{ m.bundle }} &ndash; {{ m.bundle_name }} <span class="small muted">({{ m.api_name }})</span></h2>
+<div class="tbl"><table><tr><th>CPQ rule</th><th>Type</th><th>Status</th><th>Revenue Cloud rule</th><th>Notes</th></tr>
+{% for it in m['items'] %}<tr><td>{{ it.source }}</td><td>{{ it.kind }}</td><td>{{ it.status }}</td>
+<td><code class="small">{{ it.cml|join('\n') }}</code></td><td class="small">{{ it.notes|join('; ') }}</td></tr>{% endfor %}</table></div>
+{% if m in tr.models %}<details><summary>Full constraint model (CML)</summary><pre>{{ m.cml }}</pre></details>{% endif %}
+{% endif %}{% endfor %}
+{% if tr.unplaced %}<h2>Rules not tied to a bundle</h2>
+<div class="tbl"><table><tr><th>CPQ rule</th><th>Type</th><th>Status</th><th>Why</th></tr>
+{% for it in tr.unplaced %}<tr><td>{{ it.source }}</td><td>{{ it.kind }}</td><td>{{ it.status }}</td><td class="small">{{ it.notes|join('; ') }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% endblock %}

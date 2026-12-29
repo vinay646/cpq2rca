@@ -37,6 +37,16 @@ def create(run_dir: Path) -> Path:
                                      "MinQuantity": 0, "MaxQuantity": 0, "IsComponentRequired": False,
                                      "IsDefaultComponent": False, "IsQuantityEditable": True,
                                      "DoesBundlePriceIncludeChild": False, "Sequence": 0}],
+        "ContextDefinition": [{"Id": "11OPRACTICE0001", "DeveloperName": "SalesTransactionContext", "IsActive": True}],
+        "ExpressionSet": [{"Id": "x", "ApiName": "", "Name": "", "UsageType": "", "InterfaceSourceType": "",
+                           "ResourceInitializationType": "", "Description": ""}],
+        "ExpressionSetDefinition": [{"Id": "x", "DeveloperName": ""}],
+        "ExpressionSetVersion": [{"Id": "x", "ApiName": "", "ExpressionSetId": "", "IsActive": False}],
+        "ExpressionSetDefinitionVersion": [{"Id": "x", "DeveloperName": "", "ConstraintModel": ""}],
+        "ExpressionSetDefinitionContextDefinition": [{"Id": "x", "ExpressionSetDefinitionId": "",
+                                                      "ContextDefinitionId": ""}],
+        "ExpressionSetConstraintObj": [{"Id": "x", "ExpressionSetId": "", "ReferenceObjectId": "",
+                                        "ConstraintModelTag": "", "ConstraintModelTagType": ""}],
         "Account": [], "Order": [], "OrderItem": [], "Asset": [], "Quote": [], "QuoteLineItem": [],
     }
     fields = {}
