@@ -1031,9 +1031,10 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         if err:
             res["errors"].append(f"switch the copy off again: {err}")
     def keyed(pr):
-        """line number (payload order) -> attribute values, matched on product code + term, not on generated ids"""
-        codes, terms = _line_values(pr, "ProductCode"), _line_values(pr, "SubscriptionTerm")
-        want = {(ln["ProductCode"], ln["SubscriptionTerm"]): i for i, ln in enumerate(lines, 1)}
+        """line number (payload order) -> attribute values, matched on product + term, not on generated ids
+        (a procedure returns only the tags it uses: the base one has no product code)"""
+        codes, terms = _line_values(pr, "Product"), _line_values(pr, "SubscriptionTerm")
+        want = {(ln["Product"], ln["SubscriptionTerm"]): i for i, ln in enumerate(lines, 1)}
         remap = {g: want.get((codes.get(g), _num(terms.get(g)) and int(_num(terms.get(g))))) for g in codes}
         return {a: {remap[g]: v for g, v in _line_values(pr, a).items() if remap.get(g)}
                 for a in ("NetUnitPrice", "ListPrice", "Discount", "NetTotalPrice", "PriceWaterFall", "TotalPrice",
