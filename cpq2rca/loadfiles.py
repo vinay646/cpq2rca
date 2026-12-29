@@ -127,8 +127,12 @@ def order_for_contract(b: Builder, c: dict, lines: list[dict]) -> tuple[dict, li
     starts = [ln["start"] for ln in lines if ln["start"]]
     head = {"attributes": {"type": "Order", "method": "POST"},
             "Name": f"CPQ migration {c['number']}", "OrderReferenceNumber": f"{ORDER_PREFIX}{c['number']}",
-            "AccountId": b.same("Account", c.get("account_id")), "ContractId": b.same("Contract", c["id"]),
+            "AccountId": b.same("Account", c.get("account_id")),
             "Pricebook2Id": b.pricebook(), "EffectiveDate": min(starts) if starts else None, "Status": "Draft"}
+    if b.same_org:
+        head["ContractId"] = c["id"]  # the CPQ Contract record stays and is linked
+    else:
+        notes.append("Separate target org: the Contract record is not linked (migrate Contract records separately)")
     if c.get("currency"):
         head["CurrencyIsoCode"] = c["currency"]
     records = [{"referenceId": "refOrder", "record": head}]
@@ -264,7 +268,7 @@ def build(ds, result: dict, same_org: bool = True) -> dict | None:
     def write(kind, fname, body, source, account, status, notes, xref_from):
         checks = check(body)
         for n in notes:
-            level = "info" if n.startswith(("One-time products", "Load only")) else "warning"
+            level = "info" if n.startswith(("One-time products", "Load only", "Separate target org")) else "warning"
             checks.append({"level": level, "record": "graph", "message": n})
         if any(c["level"] == "error" for c in checks):
             status = "blocked"

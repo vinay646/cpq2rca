@@ -367,6 +367,8 @@ def create_app(runs_dir="runs", password: str | None = None,
         load_files = r.get("load")
         if load_files:
             tabs.append({"key": "load", "label": "Load files", "count": len(load_files["payloads"])})
+        tc_file = run_path(name) / "target_check.json"
+        target_check = json.loads(tc_file.read_text()) if tc_file.exists() else None
         recon_file = run_path(name) / "reconciliation.json"
         recon = json.loads(recon_file.read_text()) if recon_file.exists() else None
         if recon:
@@ -376,7 +378,7 @@ def create_app(runs_dir="runs", password: str | None = None,
             tab = "contracts"
         decision = request.args.get("decision", "")
         return render_template("cutover.html", name=name, r=r, s=r["summary"], rd=rd, tabs=tabs, tab=tab,
-                               load=load_files, recon=recon,
+                               load=load_files, recon=recon, tc=target_check,
                                decision=decision, DECISION_TEXT=DECISION_TEXT, QUOTE_TEXT=QUOTE_TEXT)
 
     @app.route("/run/<name>/fields")

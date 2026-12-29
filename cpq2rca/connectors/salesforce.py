@@ -325,7 +325,9 @@ class SalesforceConnector(Connector):
                 "type": f.get("type"),
                 "custom": bool(f.get("custom")),
                 "formula": bool(f.get("calculated")),
-                "reference_to": f.get("referenceTo") or []
+                "reference_to": f.get("referenceTo") or [],
+                "required": bool(f.get("createable")) and not f.get("nillable", True)
+                and not f.get("defaultedOnCreate") and f.get("type") != "boolean",
             }
             for f in self._describe(sobject)["fields"]
         ]

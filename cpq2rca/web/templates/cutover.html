@@ -40,6 +40,11 @@ net value {{ '{:,.2f}'.format(ts.net_value) }} {{ ts.currencies|join('/') }} &mi
 <div class="sub">Request bodies for Revenue Cloud's Place Sales Transaction API, built from this analysis. Nothing has been loaded.
 Values only the target org knows are tokens listed in <code>lookups.csv</code>.
 <a href="{{ url_for('download', name=name, fname='load.zip') }}">Download all load files (zip)</a></div>
+{% if tc %}<div class="card"><p><b>Revenue Cloud org checked {{ tc.checked_at|nicedate }}</b> ({{ 'same org as CPQ' if tc.same_org else 'separate org' }}):
+lookups resolved {{ tc.lookups.resolved }} of {{ tc.lookups.total }} &middot; files ready to post {{ tc.resolved_files }} of {{ tc.files|length }} &middot;
+required custom fields not set {{ tc.required_custom_fields|length }}.
+<a href="{{ url_for('download', name=name, fname='Target_Check.xlsx') }}">Target_Check.xlsx</a></p>
+{% if tc.catalog_gaps %}<ul class="small">{% for g in tc.catalog_gaps %}<li>{{ g }}</li>{% endfor %}</ul>{% endif %}</div>{% endif %}
 <div class="grid">{% for st, n in ls.by_status.items() %}<div class="card kpi"><div class="l">{{ st }}</div><div class="v">{{ n }}</div></div>{% endfor %}
 <div class="card kpi"><div class="l">Target values to look up</div><div class="v">{{ ls.lookups }}</div></div></div>
 <div class="tbl"><table><tr><th>File</th><th>Source</th><th>Account</th><th>Lines</th><th>Status</th><th>Checks</th></tr>
