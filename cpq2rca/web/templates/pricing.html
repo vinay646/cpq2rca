@@ -16,7 +16,7 @@ simulate, then activate the clone. <a href="{{ url_for('steps_page', name=name) 
 <td>{% for p in s.products %}{{ tr.product_codes.get(p, p) }} {% endfor %}</td>
 <td class="small">{% for t in s.tiers %}{{ t.LowerBound }}&ndash;{{ t.UpperBound if t.UpperBound is not none else '' }}: {{ t.TierValue }} {{ '%' if t.TierType == 'AdjustmentPercentage' else ('override' if t.TierType == 'OverrideAmount' else 'off') }}<br>{% endfor %}</td>
 <td class="small">{{ s.notes|join('; ') }}</td></tr>{% endfor %}
-{% for x in tr.skipped %}<tr><td>{{ x.source }}</td><td>-</td><td></td><td></td><td class="small">{{ x.reason }}</td></tr>{% endfor %}</table></div>
+{% for x in tr.skipped %}<tr><td>{{ x.source.replace("Discount schedule ", "") }}</td><td>-</td><td></td><td></td><td class="small">{{ x.reason }}</td></tr>{% endfor %}</table></div>
 <h2>Price rules (in CPQ evaluation order)</h2>
 <div class="tbl"><table><tr><th>CPQ price rule</th><th>Status</th><th>Revenue Cloud element</th><th>Applies when</th><th>Design</th><th>Notes</th></tr>
 {% for r in tr.rules %}<tr><td>{{ r.rule }}<div class="small muted">{{ r.event }} {{ r.order or '' }}</div></td><td>{{ r.status }}</td>
@@ -25,5 +25,5 @@ simulate, then activate the clone. <a href="{{ url_for('steps_page', name=name) 
 <td class="small">{{ r.notes|join('; ') }}</td></tr>{% endfor %}</table></div>
 {% if tr.blocks %}<h2>Block prices</h2><p class="small">Revenue Cloud has no block-price element: rebuild these by hand.</p>
 <div class="tbl"><table><tr><th>Product</th><th>From</th><th>To</th><th>Price</th></tr>
-{% for b in tr.blocks %}<tr><td>{{ b.product }}</td><td>{{ b.lower }}</td><td>{{ b.upper }}</td><td>{{ b.price }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% for b in tr.blocks %}<tr><td>{{ b.product }}</td><td>{{ b.lower }}</td><td>{{ b.upper if b.upper is not none else "" }}</td><td>{{ b.price }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% endblock %}
