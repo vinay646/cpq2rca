@@ -88,6 +88,16 @@ class FolderConnector(Connector):
 
     def set_constraint_status(self, expression_set_id: str, version_id: str, status: str) -> tuple[bool, str]:
         recs = self._load("ExpressionSetVersion")
+        if status == "Active":  # like Revenue Cloud: a product may be in one active model only
+            objs = self._safe("ExpressionSetConstraintObj")
+            active = {v.get("ExpressionSetId") for v in recs if v.get("IsActive")} - {expression_set_id}
+            mine = {o["ReferenceObjectId"] for o in objs if o.get("ExpressionSetId") == expression_set_id
+                    and o.get("ConstraintModelTagType") == "Type"}
+            clash = {o["ReferenceObjectId"] for o in objs if o.get("ExpressionSetId") in active
+                     and o.get("ConstraintModelTagType") == "Type"} & mine
+            if clash:
+                return False, ("The constraint model contains products that are included in other active models: "
+                               + ", ".join(sorted(clash)))
         for v in recs:
             if v["Id"] == version_id:
                 v["IsActive"] = status == "Active"
