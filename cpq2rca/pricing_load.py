@@ -1023,7 +1023,8 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         res["switched_off_again"] = not err
         if err:
             res["errors"].append(f"switch the copy off again: {err}")
-    vals = {k: {a: _line_values(v[0], a) for a in ("NetUnitPrice", "ListPrice", "Discount", "NetTotalPrice")}
+    vals = {k: {a: _line_values(v[0], a) for a in ("NetUnitPrice", "ListPrice", "Discount", "NetTotalPrice",
+                                                   "PriceWaterFall")}
             for k, v in out.items()}
     res["process_errors"] = {k: str(v[1])[:800] for k, v in out.items() if v[1] not in (None, "", "[]", [])}
     res["result_keys"] = {k: sorted(v[0].keys())[:30] if isinstance(v[0], dict) else type(v[0]).__name__
@@ -1044,7 +1045,27 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                 verdict = "match (discount read as a fraction)"
             else:
                 verdict = "mismatch"
-        res["lines"].append({**mt, "base_net": b, "copy_net": c, "list_used": lp, "copy_discount": disc,
+        wf = vals.get("copy", {}).get("PriceWaterFall", {}).get(n)
+        wf = json.loads(wf) if isinstance(wf, str) and wf.startswith(("[", "{")) else wf
+        steps = []
+
+        def walk(x):
+            if isinstance(x, dict):
+                nm = x.get("pricingElement") or x.get("elementName") or x.get("stepName") or x.get("name")
+                if nm and isinstance(nm, str):
+                    steps.append(nm + (" !" + str(x.get("errorMessage") or x.get("error"))[:120]
+                                       if x.get("errorMessage") or x.get("error") else ""))
+                for v in x.values():
+                    walk(v)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v)
+        walk(wf)
+        shape = {"list": "none" if lp is None else ("zero" if not lp else "set"),
+                 "base": "none" if b is None else ("zero" if not b else "set"),
+                 "copy": "none" if c is None else ("zero" if not c else "set"),
+                 "same": b == c, "waterfall": steps[:40]}
+        res["lines"].append({**mt, "base_net": b, "copy_net": c, "list_used": lp, "copy_discount": disc, "shape": shape,
                              "discount_set": disc is not None and x is not None and abs(float(disc) - x) < 1e-9,
                              "verdict": verdict})
     out_dir = Path(run_dir) / "pricing"
