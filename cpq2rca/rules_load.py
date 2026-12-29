@@ -411,6 +411,10 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
     prcs = _q(conn, "ProductRelatedComponent", ["Id", "ParentProductId", "ChildProductId", "Sequence"]) or []
     existing = {s.get("ApiName"): s for s in _q(conn, "ExpressionSet", ["Id", "ApiName", "Description"]) or []}
     done = []
+    try:
+        es_fields = conn.describe_fields("ExpressionSet")
+    except ObjectNotFound:
+        es_fields = set()
     for m in tr["models"]:
         src = f"Bundle {m['bundle']}"
         parent = rca(m["bundle_id"])
@@ -438,10 +442,12 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
             errors.append({"object": "ExpressionSetConstraintObj", "source": src,
                            "error": f"No bundle component in Revenue Cloud for: {', '.join(missing)}"})
             continue
-        r = conn.create("ExpressionSet", [{"ApiName": m["api_name"], "Name": f"CPQ {m['bundle_name']}"[:80],
-                                           "UsageType": "Constraint", "InterfaceSourceType": "Constraint",
-                                           "ResourceInitializationType": "Off",
-                                           "Description": f"{MARK}{m['bundle_id']}"}])[0]
+        es = {"ApiName": m["api_name"], "Name": f"CPQ {m['bundle_name']}"[:80], "UsageType": "Constraint",
+              "InterfaceSourceType": "Constraint", "ResourceInitializationType": "Off",
+              "Description": f"{MARK}{m['bundle_id']}"}
+        if es_fields:  # not every org version has every field (live: no ResourceInitializationType)
+            es = {k: v for k, v in es.items() if k in es_fields}
+        r = conn.create("ExpressionSet", [es])[0]
         if not r.get("success"):
             errors.append({"object": "ExpressionSet", "source": src, "error": _errors(r)})
             continue

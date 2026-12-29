@@ -145,6 +145,7 @@ def plan(ds, target: dict) -> dict:
     defs = {_norm(d.get("DeveloperName")): d for d in target.get("attr_defs") or []}
     class_ref = {}
     attr_rows = []
+    shared: dict[str, str] = {}
     for p in products:
         attrs = ap["by_bundle"].get(p["Id"]) or []
         code = p.get("ProductCode")
@@ -160,20 +161,23 @@ def plan(ds, target: dict) -> dict:
             if existing:
                 dref = existing["Id"]
                 note = "existing attribute in Revenue Cloud reused"
+            elif a["dev"] in shared:  # one attribute per field, shared by every bundle that uses it
+                dref = shared[a["dev"]]
+                note = "shared with another bundle"
             else:
-                dref = f"@AttributeDefinition:{p['Id']}:{a['dev']}"
+                dref = shared[a["dev"]] = f"@AttributeDefinition:{a['dev']}"
                 rec = {"Name": a["dev"], "DeveloperName": a["dev"], "Label": a["label"], "DataType": a["type"],
-                       "IsActive": True, "Code": f"{ACODE}{tag}_{a['dev']}"[:80]}
+                       "IsActive": True, "Code": f"{ACODE}{a['dev']}"[:80]}
                 if a["type"] == "Picklist":
-                    pl = f"@AttributePicklist:{p['Id']}:{a['dev']}"
+                    pl = f"@AttributePicklist:{a['dev']}"
                     recs["AttributePicklist"].append({"ref": pl, "source": a["source"], "record": {
-                        "Name": f"CPQ2RCA {a['label']}"[:80], "Code": f"{ACODE}{tag}_{a['dev']}_PL"[:80],
+                        "Name": f"CPQ2RCA {a['label']}"[:80], "Code": f"{ACODE}{a['dev']}_PL"[:80],
                         "DataType": "Text", "Status": "Draft"}})
                     for j, v in enumerate(a["values"], 1):
                         recs["AttributePicklistValue"].append({
-                            "ref": f"@AttributePicklistValue:{p['Id']}:{a['dev']}:{j}", "source": a["source"],
+                            "ref": f"@AttributePicklistValue:{a['dev']}:{j}", "source": a["source"],
                             "record": {"PicklistId": pl, "Name": str(v)[:80], "Value": str(v), "DisplayValue": str(v),
-                                       "Code": f"{ACODE}{tag}_{a['dev']}_{j}"[:80], "Sequence": j, "Status": "Active"}})
+                                       "Code": f"{ACODE}{a['dev']}_{j}"[:80], "Sequence": j, "Status": "Active"}})
                     rec["PicklistId"] = pl
                 recs["AttributeDefinition"].append({"ref": dref, "source": a["source"], "record": rec})
                 note = "; ".join(a["notes"])

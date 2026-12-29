@@ -232,3 +232,32 @@ def test_show_hide_enable_disable(work):
     assert out["Disable"]["cml"] == [f'rule({c}, "disable", "relation", "sup_prem", "type", "SUPPREM");']
     assert out["Enable"]["cml"] == [f'rule(!({c}), "disable", "relation", "sup_prem", "type", "SUPPREM");']
     assert len(out["Enable & Add"]["cml"]) == 2 and out["Enable & Add"]["status"] == "Translated"
+
+
+def test_attribute_shared_by_two_bundles_created_once(work):
+    """Live finding: two bundles with the same configuration-attribute field -> one attribute definition."""
+    add_attribute_rules(work)
+    f = work / "extract" / "SBQQ__ConfigurationAttribute__c.json"
+    f.write_text(json.dumps(json.loads(f.read_text()) + [{
+        "Id": "a19X2", "Name": "Data Migration Required", "SBQQ__Product__c": "01t5g0000000001AAA",
+        "SBQQ__TargetField__c": "Data_Migration_Required__c"}]))
+    org = practice_org.create(work)
+    r = catalog_load.apply(FolderConnector(org), Dataset(work), work)
+    assert r["errors"] == []
+    defs = json.loads((org / "AttributeDefinition.json").read_text())
+    assert sorted(d["DeveloperName"] for d in defs) == ["Data_Migration_Required", "Deployment_Region"]
+    pca = json.loads((org / "ProductClassificationAttr.json").read_text())
+    mig = next(d["Id"] for d in defs if d["DeveloperName"] == "Data_Migration_Required")
+    assert sum(1 for x in pca if x["AttributeDefinitionId"] == mig) == 2
+
+
+def test_expression_set_fields_the_org_lacks_are_not_sent(work):
+    """Live finding: an org without ExpressionSet.ResourceInitializationType."""
+    org = practice_org.create(work)
+    fl = json.loads((org / "_fields.json").read_text())
+    fl["ExpressionSet"] = [k for k in fl["ExpressionSet"] if k != "ResourceInitializationType"]
+    (org / "_fields.json").write_text(json.dumps(fl))
+    catalog_load.apply(FolderConnector(org), Dataset(work), work)
+    r = rules_load.apply(FolderConnector(org), Dataset(work), work)
+    assert r["errors"] == []
+    assert all("ResourceInitializationType" not in s for s in json.loads((org / "ExpressionSet.json").read_text()))
