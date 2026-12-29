@@ -855,3 +855,195 @@ def rollback_procedure(conn, run_dir: Path) -> dict:
         except RuntimeError as e:
             errors.append({"object": "ExpressionSet", "id": p["Id"], "error": str(e)[:500]})
     return {"deleted": deleted, "errors": errors}
+
+
+# ------------------------------------------------------------------ test price: base procedure vs the copy
+def _eval_formula(expr: str, values: dict):
+    """Evaluate a translated formula (IF/AND/OR/MAX/MIN/ROUND, comparisons) with tag values. None if it can't."""
+    import re
+    py = re.sub(r"(?<![<>!=])=(?!=)", "==", expr).replace("<>", "!=")
+    py = re.sub(r"\b(IF|AND|OR|NOT|MAX|MIN|ROUND|ABS)\(", lambda m: f"_{m.group(1)}(", py)
+    env = {"_IF": lambda c, a, b: a if c else b, "_AND": lambda *a: all(a), "_OR": lambda *a: any(a),
+           "_NOT": lambda a: not a, "_MAX": max, "_MIN": min, "_ROUND": lambda x, n=0: round(x, int(n)),
+           "_ABS": abs, "TRUE": True, "FALSE": False, **values}
+    try:
+        return eval(py, {"__builtins__": {}}, env)  # expression built by the tool from CPQ formulas, no builtins
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _find_mapping(x, name="QuoteEntitiesMapping"):
+    if isinstance(x, dict):
+        if name in (x.get("name"), x.get("developerName"), x.get("contextMappingName")):
+            return x.get("contextMappingId") or x.get("id")
+        for v in x.values():
+            r = _find_mapping(v, name)
+            if r:
+                return r
+    elif isinstance(x, list):
+        for v in x:
+            r = _find_mapping(v, name)
+            if r:
+                return r
+    return None
+
+
+def _line_values(result, key) -> dict:
+    """pricingResult -> {line number: value} for one attribute (values carry a dataPath like CTX_QuoteLineItem_2)."""
+    import re
+    out = {}
+
+    def walk(x, k=None):
+        if isinstance(x, dict):
+            path = x.get("dataPath")
+            if k == key and path is not None and "value" in x:
+                m = re.findall(r"QuoteLineItem_(\d+)", json.dumps(path))
+                if m:
+                    out[int(m[-1])] = x["value"]
+            for kk, v in x.items():
+                walk(v, kk if kk != "dataPath" else k)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, k)
+    walk(result)
+    return out
+
+
+def _set_enabled(conn, set_id: str, on: bool) -> str:
+    vers = [v for v in _q(conn, "ExpressionSetVersion", ["Id", "ExpressionSetId", "IsActive"]) or []
+            if v.get("ExpressionSetId") == set_id]
+    errs = []
+    for v in vers:
+        try:
+            conn.update("ExpressionSetVersion", [{"Id": v["Id"], "IsActive": on}])
+        except RuntimeError as e:
+            errs.append(str(e)[:300])
+    return "; ".join(errs)
+
+
+def test_procedure(conn, ds, run_dir: Path) -> dict:
+    """Price sample lines (one per added rule, two subscription terms) through the org's procedure and the copy.
+    The copy is switched on only for the test (Salesforce refuses to price with an inactive procedure) and
+    switched off again; quotes keep using the procedure set in Revenue Settings."""
+    res = {"action": "test", "at": _now(), "lines": [], "errors": [], "notes": []}
+    procs = procedures(conn)
+    copy = next((p for p in procs if p["ours"]), None)
+    base = next((p for p in procs if not p["ours"] and p["active_version"]), None)
+    if not copy or not base:
+        res["errors"].append("no procedure copy (run pricing apply first) or no active base procedure")
+        return res
+    tags = _tag_map(run_dir)
+    rules = []
+    for it in translate(ds)["rules"]:
+        if it["status"] == "Not migrated":
+            continue
+        st, _ = build_rule_steps(it, len(rules) + 1, tags)
+        if not st:
+            continue
+        crit = next((s["advancedCondition"]["criteria"] for s in st if s.get("advancedCondition")), [])
+        code = next((c["value"].strip("'") for c in crit if c["sourceFieldName"] == "ItemProductCode"
+                     and c["operator"] == "Equals"), None)
+        form = next((p for s in st for p in (s.get("customElement") or {}).get("parameters", [])
+                     if p["name"].endswith("-input") and p["type"] == "Formula"), None)
+        out = next((p["value"] for s in st for p in (s.get("customElement") or {}).get("parameters", [])
+                    if p["name"].endswith("-output")), None)
+        rules.append({"code": code, "formula": form and form["value"], "out": out})
+    prods = {p.get("ProductCode"): p for p in _q(conn, "Product2", ["Id", "ProductCode", "ExternalId"]) or []
+             if (p.get("ExternalId") or "").startswith(MARK)}
+    pbes = defaultdict(list)
+    for e in _q(conn, "PricebookEntry", ["Id", "Product2Id", "ProductSellingModelId", "UnitPrice", "IsActive"]) or []:
+        if e.get("IsActive") and e.get("ProductSellingModelId"):
+            pbes[e["Product2Id"]].append(e)
+    psms = {m["Id"]: m for m in _q(conn, "ProductSellingModel", ["Id", "SellingModelType", "PricingTermUnit"]) or []}
+    lines, meta = [], []
+    for i, r in enumerate(rules, 1):
+        p = prods.get(r["code"])
+        e = p and (pbes.get(p["Id"]) or [None])[0]
+        if not e:
+            res["notes"].append(f"rule {i}: no loaded product with its product code and a selling-model price")
+            continue
+        m = psms.get(e["ProductSellingModelId"], {})
+        for term in (12, 36):
+            n = len(lines) + 1
+            end = f"{2027 + term // 12}-01-01T00:00:00.000Z" if m.get("SellingModelType") != "OneTime" else None
+            ln = {"businessObjectType": "QuoteLineItem", "Product": p["Id"], "ProductCode": r["code"],
+                  "ProductSellingModel": e["ProductSellingModelId"], "PricebookEntry": e["Id"], "Quantity": 1,
+                  "UnitPrice": e["UnitPrice"], "StartDate": "2027-01-01T00:00:00.000Z", "SubscriptionTerm": term,
+                  "SubscriptionTermUnit": "Months", "SellingModelType": m.get("SellingModelType"),
+                  "PricingTermUnit": m.get("PricingTermUnit") or "Months", "PeriodBoundary": "Anniversary",
+                  "SalesTransactionItemSource": f"CPQ2RCA_TEST_{n}"}
+            if end:
+                ln["EndDate"] = end
+            lines.append(ln)
+            meta.append({"line": n, "rule": i, "term": term, "list": e["UnitPrice"],
+                         "expected_discount": _eval_formula(r["formula"] or "", {"ItemSubscriptionTerm": term,
+                                                                                  "LineItemQuantity": 1,
+                                                                                  "ListPrice": e["UnitPrice"]})})
+    if not lines:
+        res["errors"].append("no sample lines could be built")
+        return res
+    try:
+        d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
+        ctx = (d.get("contextDefinitions") or [{}])[0].get("id")
+        mapping = _find_mapping(conn.rest("GET", f"connect/context-definitions/{ctx}"))
+    except RuntimeError as e:
+        res["errors"].append(f"read context: {e}"[:500])
+        return res
+    if not mapping:
+        res["errors"].append("QuoteEntitiesMapping not found on the pricing context")
+        return res
+    data = json.dumps({"SalesTransaction": {"businessObjectType": "Quote", "SalesTransactionItem": lines}})
+
+    def price(api):
+        body = {"inputs": [{"contextDefinitionId": ctx, "contextMappingId": mapping, "pricingProcedureId": api,
+                            "pricingData": data, "skipDiscovery": True, "isSkipWaterfall": True,
+                            "persistContext": False, "useSessionScopedContext": False, "displayContext": False,
+                            "taggedData": False}]}
+        r = (conn.rest("POST", "actions/standard/runSalesforceHeadlessPricing", body) or [{}])[0]
+        if not r.get("isSuccess", True):
+            raise RuntimeError(json.dumps(r.get("errors"))[:800])
+        ov = r.get("outputValues") or {}
+        pr = ov.get("pricingResult")
+        pr = json.loads(pr) if isinstance(pr, str) else pr
+        errs = ov.get("pricingProcessErrors")
+        return pr or {}, errs
+    out = {}
+    err = _set_enabled(conn, copy["Id"], True)
+    if err:
+        res["errors"].append(f"switch the copy on for the test: {err}")
+    try:
+        for label, api in (("base", base["ApiName"]), ("copy", copy["ApiName"])):
+            try:
+                out[label] = price(api)
+            except RuntimeError as e:
+                res["errors"].append(f"price with {label}: {e}"[:900])
+    finally:
+        err = _set_enabled(conn, copy["Id"], False)
+        res["switched_off_again"] = not err
+        if err:
+            res["errors"].append(f"switch the copy off again: {err}")
+    vals = {k: {a: _line_values(v[0], a) for a in ("NetUnitPrice", "ListPrice", "Discount", "NetTotalPrice")}
+            for k, v in out.items()}
+    res["process_errors"] = {k: str(v[1])[:800] for k, v in out.items() if v[1] not in (None, "", "[]", [])}
+    res["result_keys"] = {k: sorted(v[0].keys())[:30] if isinstance(v[0], dict) else type(v[0]).__name__
+                          for k, v in out.items()}
+    for mt in meta:
+        n = mt["line"]
+        b = vals.get("base", {}).get("NetUnitPrice", {}).get(n)
+        c = vals.get("copy", {}).get("NetUnitPrice", {}).get(n)
+        lp = vals.get("copy", {}).get("ListPrice", {}).get(n) or mt["list"]
+        x = mt["expected_discount"]
+        verdict = "no result"
+        if c is not None and x is not None and lp:
+            if abs(c - lp * (1 - x / 100)) < 0.01:
+                verdict = "match (discount read as percent)"
+            elif abs(c - lp * (1 - x)) < 0.01:
+                verdict = "match (discount read as a fraction)"
+            else:
+                verdict = "mismatch"
+        res["lines"].append({**mt, "base_net": b, "copy_net": c, "list_used": lp, "verdict": verdict})
+    out_dir = Path(run_dir) / "pricing"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "procedure_test.json").write_text(json.dumps({**res, "raw": {k: v[0] for k, v in out.items()}},
+                                                            indent=1, default=str))
+    return res
