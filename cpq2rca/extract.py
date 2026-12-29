@@ -87,7 +87,8 @@ def _write(path: Path, data) -> str:
 def _extract_schema(conn: Connector, out: Path, manifest: dict) -> None:
     """Custom fields (not CPQ's own) on the objects that quoting touches."""
     schema, status = {}, {}
-    for obj in SCHEMA_OBJECTS:
+    # the product option holds configuration-attribute target fields (read for product attributes only)
+    for obj in [*SCHEMA_OBJECTS, "SBQQ__ProductOption__c"]:
         try:
             fields = conn.describe(obj)
         except ObjectNotFound:
