@@ -98,6 +98,11 @@ def main(argv=None):
     p.add_argument("--out", required=True, help="the run folder that holds load/")
     p.add_argument("--target", required=True, help="Revenue Cloud org: sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
+    p = sub.add_parser("resolve", help="check the Revenue Cloud org's catalog and fill in the load-file lookups "
+                                       "(read-only)")
+    p.add_argument("--out", required=True, help="the run folder that holds load/")
+    p.add_argument("--target", required=True, help="Revenue Cloud org: sf:ALIAS | token | folder:PATH")
+    p.add_argument("--logo")
     p = sub.add_parser("serve")
     p.add_argument("--runs", default="runs")
     p.add_argument("--host", default="127.0.0.1")
@@ -113,6 +118,25 @@ def main(argv=None):
 
     if args.cmd == "serve":
         serve(args.runs, args.host, args.port)
+        return
+    if args.cmd == "resolve":
+        from . import target
+
+        r = target.check(make_connector(args.target), args.out, args.target, logo=args.logo)
+        t, lk = r["target_org"], r["lookups"]
+        print(f"Target: {t.get('edition') or ''}{' sandbox' if t.get('is_sandbox') else ''} | "
+              f"{'same org as CPQ' if r['same_org'] else 'separate org from CPQ'} | price book "
+              f"{'found' if r['catalog']['pricebook'] else 'NOT found'} | {len(r['catalog']['selling_models'])} "
+              f"selling models, {r['catalog']['products']} products, {r['catalog']['price_book_entries']} "
+              "price book entries")
+        print(f"Lookups resolved {lk['resolved']} of {lk['total']} | load files ready to post "
+              f"{r['resolved_files']} of {len(r['files'])} | required custom fields not set: "
+              f"{len(r['required_custom_fields'])}")
+        for g in r["catalog_gaps"][:10]:
+            print(f"  to fix: {g}")
+        for n in r["notes"]:
+            print(f"  note: {n}")
+        print(f"Wrote {Path(args.out) / 'Target_Check.xlsx'}")
         return
     if args.cmd == "reconcile":
         from . import reconcile

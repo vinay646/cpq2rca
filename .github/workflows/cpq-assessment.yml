@@ -16,6 +16,10 @@ on:
         description: "Polish explanations with Claude (needs ANTHROPIC_API_KEY secret)"
         type: boolean
         default: false
+      rca_auth_secret:
+        description: "Optional: secret with the SFDX auth URL of the Revenue Cloud org (read-only check + reconcile)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -66,11 +70,33 @@ jobs:
           AI_FLAG=()
           if [ "$AI_ENABLED" = "true" ]; then AI_FLAG=(--ai); fi
           cpq2rca run --source sf:cpq-source --out "runs/$RUN_NAME" "${AI_FLAG[@]}"
-      - name: Reconcile Revenue Cloud with the load files (same org, read-only)
+      - name: Authenticate to the Revenue Cloud org
+        if: inputs.rca_auth_secret != ''
+        env:
+          AUTH_URL: ${{ secrets[inputs.rca_auth_secret] }}
+          AUTH_SECRET_NAME: ${{ inputs.rca_auth_secret }}
+        run: |
+          if [[ ! "$AUTH_SECRET_NAME" =~ ^[A-Za-z_][A-Za-z0-9_]{0,99}$ ]]; then
+            echo "Invalid secret name"
+            exit 1
+          fi
+          if [ -z "$AUTH_URL" ]; then echo "Configured Revenue Cloud secret is empty or missing"; exit 1; fi
+          umask 077
+          echo "$AUTH_URL" > auth.txt
+          sf org login sfdx-url --sfdx-url-file auth.txt --alias rca-target
+          rm -f auth.txt
+      - name: Check the Revenue Cloud org and resolve the load files (read-only)
+        if: inputs.rca_auth_secret != ''
         continue-on-error: true
         env:
           RUN_NAME: ${{ inputs.run_name }}
-        run: cpq2rca reconcile --out "runs/$RUN_NAME" --target sf:cpq-source
+        run: cpq2rca resolve --out "runs/$RUN_NAME" --target sf:rca-target
+      - name: Reconcile Revenue Cloud with the load files (read-only)
+        continue-on-error: true
+        env:
+          RUN_NAME: ${{ inputs.run_name }}
+          TARGET: ${{ inputs.rca_auth_secret != '' && 'sf:rca-target' || 'sf:cpq-source' }}
+        run: cpq2rca reconcile --out "runs/$RUN_NAME" --target "$TARGET"
       - name: Upload deliverables
         uses: actions/upload-artifact@v4
         with:
@@ -79,4 +105,6 @@ jobs:
           path: runs/${{ inputs.run_name }}
       - name: Log out
         if: always()
-        run: sf org logout --target-org cpq-source --no-prompt || true
+        run: |
+          sf org logout --target-org cpq-source --no-prompt || true
+          sf org logout --target-org rca-target --no-prompt || true

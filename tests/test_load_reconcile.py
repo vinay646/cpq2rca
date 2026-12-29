@@ -107,7 +107,7 @@ def test_cross_org_tokens(run, tmp_path):
     r = json.loads((tmp_path / "x" / "analysis.json").read_text())
     loadfiles.build(ds, r, same_org=False)
     head = payload(tmp_path / "x", "orders/ORDER-00001002.json")["graph"]["records"][0]["record"]
-    assert head["AccountId"].startswith("{{Account:") and head["ContractId"].startswith("{{Contract:")
+    assert head["AccountId"].startswith("{{Account:") and "ContractId" not in head
 
 
 # ------------------------------------------------------------------ reconciliation
@@ -204,3 +204,80 @@ def test_reports_mention_load_files(run, tmp_path):
     docx, xlsx = build_documents(tmp_path / "docs", r)
     assert "Load files (dry run)" in "\n".join(p.text for p in Document(docx).paragraphs)
     assert "Load Files" in load_workbook(xlsx).sheetnames
+
+
+# ------------------------------------------------------------------ target check (resolve)
+def make_rca_target(tmp_path, org_id="00DRCA000000001AAA", drop_pbe=None):
+    """A Revenue Cloud org with the sample catalog loaded (new ids), selling models and price book entries."""
+    tgt = tmp_path / "rca"
+    tgt.mkdir()
+    products = json.loads((SAMPLE / "Product2.json").read_text())
+    prods = [{"Id": f"01tRCA{i:012d}", "ProductCode": p["ProductCode"], "Name": p["Name"], "IsActive": True}
+             for i, p in enumerate(products)]
+    psms = [{"Id": "0jPRCA000000001", "Name": "Term Annual", "SellingModelType": "TermDefined", "PricingTerm": 1,
+             "PricingTermUnit": "Annual", "Status": "Active"},
+            {"Id": "0jPRCA000000002", "Name": "One Time", "SellingModelType": "OneTime", "Status": "Active"},
+            {"Id": "0jPRCA000000003", "Name": "Evergreen Yearly", "SellingModelType": "Evergreen", "PricingTerm": 1,
+             "PricingTermUnit": "Annual", "Status": "Active"}]
+    book = {"Id": "01sRCA000000001", "Name": "Standard Price Book", "IsStandard": True, "IsActive": True}
+    pbes = [{"Id": f"01uRCA{i:03d}{j}", "Product2Id": p["Id"], "Pricebook2Id": book["Id"],
+             "ProductSellingModelId": m["Id"], "CurrencyIsoCode": "USD", "IsActive": True}
+            for i, p in enumerate(prods) for j, m in enumerate(psms) if p["ProductCode"] != drop_pbe]
+    accounts = [{"Id": f"001RCA{i:012d}", "Name": a["Name"]}
+                for i, a in enumerate(json.loads((SAMPLE / "Account.json").read_text()))]
+    data = {"Pricebook2": [book], "ProductSellingModel": psms, "Product2": prods, "PricebookEntry": pbes,
+            "Account": accounts, "Order": [], "OrderItem": [], "Quote": [], "QuoteLineItem": []}
+    for k, v in data.items():
+        (tgt / f"{k}.json").write_text(json.dumps(v))
+    (tgt / "_org.json").write_text(json.dumps({"org_id": org_id, "org_name": "RCA sandbox", "is_sandbox": True}))
+    return tgt
+
+
+def test_resolve_separate_org(run, tmp_path):
+    from cpq2rca import target
+
+    d, _, _ = run
+    work = tmp_path / "w"
+    shutil.copytree(d, work)
+    res = target.check(FolderConnector(make_rca_target(tmp_path, drop_pbe="SUP-STD")), work)
+    assert res["same_org"] is False
+    lk = res["lookups"]
+    unresolved = {u["token"] for u in lk["unresolved"]}
+    # selling models resolved by meaning: "One Time" / "Evergreen Yearly" have other names in the target
+    assert "{{ProductSellingModel:One-Time}}" not in unresolved
+    assert "{{ProductSellingModel:Evergreen Annual}}" not in unresolved
+    assert unresolved == {"{{PricebookEntry:SUP-STD|Term Annual|USD}}"}  # the one entry we left out
+    body = json.loads((work / "load" / "resolved" / "orders" / "ORDER-00001002.json").read_text())
+    head, item = body["graph"]["records"][0]["record"], body["graph"]["records"][1]["record"]
+    assert head["AccountId"].startswith("001RCA") and head["Pricebook2Id"] == "01sRCA000000001"
+    assert item["Product2Id"].startswith("01tRCA") and item["PricebookEntryId"].startswith("01uRCA")
+    assert "{{" not in json.dumps(body)
+    assert not (work / "load" / "resolved" / "quotes" / "RENEW-00001001.json").exists()  # needs SUP-STD
+    assert any("SUP-STD" in g for g in res["catalog_gaps"])
+    assert not any("Contoso" in g for g in res["catalog_gaps"])  # no account names in printed gaps
+    rows = list(csv.DictReader((work / "load" / "lookups.csv").read_text().splitlines()))
+    assert all(r["target id (fill in)"] for r in rows if r["kind"] == "Account")
+    assert "Load Files" in load_workbook(work / "Target_Check.xlsx").sheetnames
+
+
+def test_resolve_same_org_and_cli(run, tmp_path, capsys):
+    d, _, _ = run
+    work = tmp_path / "w"
+    shutil.copytree(d, work)
+    tgt = make_rca_target(tmp_path, org_id="00D5g0000000NWCAA2")  # the sample's own org id
+    main(["resolve", "--out", str(work), "--target", f"folder:{tgt}"])
+    out = capsys.readouterr().out
+    assert "same org as CPQ" in out and "Lookups resolved" in out
+    head = json.loads((work / "load" / "orders" / "ORDER-00001002.json").read_text())["graph"]["records"][0]["record"]
+    assert head["ContractId"] == "8005g0000000002AAA"  # same org: the Contract stays linked
+
+
+def test_web_shows_target_check(run, tmp_path):
+    from cpq2rca import target
+
+    d, _, _ = run
+    runs = tmp_path / "runs"
+    shutil.copytree(d, runs / "demo")
+    target.check(FolderConnector(make_rca_target(tmp_path)), runs / "demo")
+    page = webapp.create_app(runs).test_client().get("/run/demo/cutover?tab=load").get_data(as_text=True)
+    assert "Revenue Cloud org checked" in page and "separate org" in page

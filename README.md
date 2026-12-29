@@ -207,6 +207,20 @@ Every run writes `load/` from the cut-over readiness. Nothing connects to the ta
   selling-model rules, quantities, dates and the 1,000-lines-per-transaction limit. Each file is `ready`,
   `review`, `standby` or `blocked`.
 
+Before loading, check the Revenue Cloud org (read-only):
+
+```bash
+cpq2rca resolve --out runs/<run> --target sf:<rca-org-alias>
+```
+
+It detects whether the target is the CPQ org itself or a separate org (separate: accounts are matched by name,
+products by product code, and the Contract is not linked), checks that the price book, selling models
+(matched by name or by type, term and unit), products and price book entries exist, fills in
+`load/lookups.csv`, writes `load/resolved/` with every file whose values all resolved (ready to post), and
+lists required custom fields the target adds on Order, OrderItem, Quote and QuoteLineItem. Output:
+`Target_Check.xlsx` and `target_check.json`. In the GitHub workflow, set the optional `rca_auth_secret` input
+to the secret holding the Revenue Cloud org's SFDX auth URL; reconciliation then runs against that org too.
+
 After loading and activating (rehearse in a sandbox first):
 
 ```bash
@@ -263,6 +277,7 @@ cpq2rca/rca_fields.py     RCA required/recommended fields, CPQ field map, sellin
 cpq2rca/transactions.py   transaction detail extract + cut-over readiness
 cpq2rca/loadfiles.py      Revenue Cloud load files (dry run) + dry check
 cpq2rca/reconcile.py      post-load reconciliation (read-only against the target org)
+cpq2rca/target.py         Revenue Cloud org check + lookup resolution (read-only)
 cpq2rca/knowledge/        rca_schema.json (from Salesforce Labs Revenue Cloud Foundations) + NOTICE
 tools/build_rca_schema.py rebuilds rca_schema.json for a new Revenue Cloud release
 cpq2rca/report/           docx and xlsx generators, branding (report/logo.png, bundled in the package)
