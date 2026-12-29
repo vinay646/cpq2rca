@@ -162,3 +162,15 @@ def test_web_fields_page(run, tmp_path):
     assert page.status_code == 200
     html = page.get_data(as_text=True)
     assert "RCA target fields: what is required" in html and "ProductRelationshipTypeId" in html
+
+
+def test_home_page_shows_item_count(run, tmp_path):
+    """summary['items'] must render as a number, not Jinja's dict.items method."""
+    from cpq2rca.web import app as webapp
+
+    d, r = run
+    runs = tmp_path / "runs"
+    shutil.copytree(d, runs / "demo")
+    html = webapp.create_app(runs).test_client().get("/").get_data(as_text=True)
+    assert "built-in method" not in html
+    assert f"<td>{r['summary']['items']}</td>" in html
