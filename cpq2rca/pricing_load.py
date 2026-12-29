@@ -61,7 +61,9 @@ LINE_TAGS = {"SBQQ__ProductCode__c": "ItemProductCode", "SBQQ__Quantity__c": "Li
              "SBQQ__ListPrice__c": "ListPrice", "SBQQ__Discount__c": "ItemDiscountPercentage",
              "SBQQ__AdditionalDiscount__c": "ItemDiscountPercentage",
              "SBQQ__AdditionalDiscountAmount__c": "ItemDiscountAmount", "SBQQ__NetPrice__c": "NetUnitPrice",
-             "SBQQ__Product__c": "Product"}
+             "SBQQ__Product__c": "Product",
+             # CPQ copies the quote's term to each line; Revenue Cloud prices on the line's term
+             "SBQQ__SubscriptionTerm__c": "ItemSubscriptionTerm"}
 HEADER_TAGS = {}  # quote fields: none map one-to-one by default; add them in pricing/tag_map.json
 CRITERIA_OPS = {"equals": "Equals", "not equals": "NotEquals", "greater than": "GreaterThan", "less than": "LessThan"}
 FORMULA_FUNCS = {"IF", "AND", "OR", "NOT", "MAX", "MIN", "ROUND", "ABS", "ISBLANK", "ISNULL", "CEILING", "FLOOR",
@@ -565,6 +567,9 @@ def inspect(conn) -> dict:
         res["outline"].append(f"{s.get('sequenceNumber')}. {s['name']} [{s.get('stepType')}"
                               f"{': ' + s['actionType'] if s.get('actionType') else ''}"
                               f"{': ' + ', '.join(acts) if acts else ''}]")
+    res["detail"] = [json.dumps({k: s.get(k) for k in ("name", "parentStep", "actionType", "customElement")})[:3000]
+                     for s in v.get("steps") or [] if s.get("actionType") in ("PriceRevision",)]
+    res["variables"] = [f"{x.get('name')}:{x.get('type')}:{x.get('dataType')}" for x in v.get("variables") or []]
     ctx = (d.get("contextDefinitions") or [{}])[0]
     if ctx.get("id"):
         try:

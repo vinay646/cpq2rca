@@ -195,6 +195,9 @@ def main(argv=None):
                 print(f"  base: {r['base']}")
             for line in r["outline"]:
                 print(f"    {line}")
+            for line in r.get("detail") or []:
+                print(f"  step detail: {line}")
+            print(f"  variables: {r.get('variables')}")
             for node, attrs in ((r.get("context") or {}).get("nodes") or {}).items():
                 print(f"  context node {node}: {len(attrs)} tags: {', '.join(attrs)[:1500]}")
             if r.get("context"):
