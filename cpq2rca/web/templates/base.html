@@ -4,6 +4,7 @@
 <header><a href="{{ url_for('home') }}"><img src="{{ url_for('logo') }}" alt="{{ company }}"></a>
 <span class="t">CPQ to RCA Migration Tool</span>
 {% if name is defined %}<nav>
+<a href="{{ url_for('steps_page', name=name) }}">Migration steps</a>
 <a href="{{ url_for('dashboard', name=name) }}">Dashboard</a>
 <a href="{{ url_for('items', name=name) }}">Configuration</a>
 <a href="{{ url_for('findings', name=name) }}">Findings</a>

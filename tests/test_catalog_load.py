@@ -119,3 +119,70 @@ def test_refuses_without_external_id(run_dir, tmp_path):
     (t / "Product2.json").write_text(json.dumps(prods))
     with pytest.raises(SystemExit, match="rolled back"):
         catalog_load.apply(FolderConnector(t), Dataset(run_dir), run_dir)
+
+
+def test_migration_steps_page(run_dir, tmp_path):
+    from cpq2rca import steps
+    from cpq2rca.pipeline import analyse
+    from cpq2rca.web import app as webapp
+
+    runs = tmp_path / "runs"
+    shutil.copytree(run_dir, runs / "demo")
+    shutil.rmtree(runs / "demo" / "catalog", ignore_errors=True)  # left by another test
+    r = analyse(runs / "demo")
+    st = {x["key"]: x["status"] for x in steps.steps(runs / "demo", r)}
+    assert st["assess"] == steps.DONE and st["connect"] == steps.NEXT and st["catalog"] == steps.LOCKED
+    t = rca_org(tmp_path)
+    main(["resolve", "--out", str(runs / "demo"), "--target", f"folder:{t}"])
+    main(["catalog", "plan", "--out", str(runs / "demo"), "--target", f"folder:{t}"])
+    st = {x["key"]: x["status"] for x in steps.steps(runs / "demo", r)}
+    assert st["connect"] == steps.DONE and st["catalog"] == steps.NEXT and st["rules"] == steps.LOCKED
+    main(["catalog", "apply", "--out", str(runs / "demo"), "--target", f"folder:{t}"])
+    st = {x["key"]: x["status"] for x in steps.steps(runs / "demo", r)}
+    assert st["catalog"] == steps.DONE and st["rules"] == steps.NOT_BUILT
+    c = webapp.create_app(runs).test_client()
+    page = c.get("/run/demo/steps").get_data(as_text=True)
+    assert "Migration steps" in page and "Products, selling models" in page and "3 of 7 done" in page
+    assert c.get("/run/demo/download/catalog/Catalog_Load_Plan.xlsx").status_code == 200
+
+
+def test_click_through_steps_in_the_web_app(run_dir, tmp_path):
+    import time
+
+    from cpq2rca.pipeline import analyse
+    from cpq2rca.web import app as webapp
+
+    runs = tmp_path / "runs"
+    shutil.copytree(run_dir, runs / "demo")
+    shutil.rmtree(runs / "demo" / "catalog", ignore_errors=True)
+    analyse(runs / "demo")
+    c = webapp.create_app(runs).test_client()
+    h = {"Origin": "http://localhost"}
+
+    def act(a, **form):
+        c.post(f"/run/demo/action/{a}", data=form, headers=h)
+        for _ in range(100):
+            j = json.loads((runs / "demo" / "step_job.json").read_text())
+            if j["status"] != "running":
+                return j
+            time.sleep(0.05)
+        raise AssertionError("step did not finish")
+
+    assert "not chosen yet" in c.get("/run/demo/steps").get_data(as_text=True)
+    c.post("/run/demo/target", data={"kind": "practice"}, headers=h)
+    assert act("resolve")["status"] == "done"
+    j = act("catalog_plan")
+    assert j["status"] == "done" and "'Product2': 1" in j["log"][0]  # 17 of the sample products are new
+    c.post("/run/demo/action/catalog_apply", data={}, headers=h)  # box not ticked: nothing happens
+    assert json.loads((runs / "demo" / "practice_org" / "Product2.json").read_text()) == []
+    page = c.get("/run/demo/steps").get_data(as_text=True)
+    assert "Create in Revenue Cloud" in page and "Practice Revenue Cloud org" in page
+    j = act("catalog_apply", confirm="yes")
+    assert j["status"] == "done", j
+    prods = json.loads((runs / "demo" / "practice_org" / "Product2.json").read_text())
+    assert len(prods) > 10 and all(p["ExternalId"].startswith("cpq2rca:") for p in prods)
+    assert "Done" in c.get("/run/demo/steps").get_data(as_text=True)
+    j = act("catalog_rollback", confirm="yes")
+    assert j["status"] == "done", j
+    assert json.loads((runs / "demo" / "practice_org" / "Product2.json").read_text()) == []
+    assert json.loads((runs / "demo" / "practice_org" / "PricebookEntry.json").read_text()) == []

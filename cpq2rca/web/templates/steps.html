@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% block title %}Migration steps{% endblock %}{% block body %}
+<h1>Migration steps</h1>
+<div class="sub">Work through the steps in order. A step unlocks when the step it depends on is done. {{ done }} of {{ steps|length }} done.</div>
+<div class="progress"><div style="width: {{ (100 * done / steps|length)|round|int }}%"></div></div>
+
+<div class="card"><b>Revenue Cloud org:</b> {{ target.label if target else 'not chosen yet' }}
+<form method="post" action="{{ url_for('set_target', name=name) }}" class="inline">
+<select name="kind" onchange="document.getElementById('alias').hidden=this.value!=='sf'">
+<option value="practice">Practice org (offline, safe to try everything)</option>
+{% if viewer %}<option value="org">My connected Salesforce org</option>{% endif %}
+{% if is_admin %}<option value="sf">Salesforce CLI alias on this computer</option>{% endif %}
+</select> <input id="alias" name="alias" placeholder="e.g. rca" hidden> <button>{{ 'Change' if target else 'Use this org' }}</button></form>
+<p class="small muted">Plan, check and reconcile only read the org. Create and roll back change it, and ask you to confirm first.
+Rollback deletes only what this tool created.</p></div>
+
+{% if action %}<div class="card"><b>{{ action.label }}</b> on {{ action.target }}: <b>{{ action.status }}</b>
+{% if action.error %} <span class="sev-High">{{ action.error }}</span>{% endif %}
+{% if action.status == 'running' %}<meta http-equiv="refresh" content="2">{% endif %}
+{% if action.log %}<pre>{{ action.log | join('\n') }}</pre>{% endif %}</div>{% endif %}
+<ol class="steps">
+{% for st in steps %}{% set cls = {'Done': 'done', 'Next': 'next', 'Needs attention': 'warn', 'Locked': 'locked', 'To do': 'next', 'Coming next in the tool': 'locked'}[st.status] %}
+<li class="step {{ cls }}"><div class="num">{% if st.status == 'Done' %}&#10003;{% else %}{{ st.n }}{% endif %}</div>
+<div class="body"><div class="head"><b>{{ st.title }}</b> <span class="chip {{ cls }}">{{ st.status }}</span></div>
+<p>{{ st.summary }}</p>
+{% if st.next %}<p class="small"><b>Next:</b> {{ st.next }}</p>{% endif %}
+{% if target and st.status != 'Locked' %}{% set busy = action and action.status == 'running' %}
+{% if st.key in ('connect', 'catalog') or st.key == 'reconcile' %}<div class="actions">
+{% macro btn(a, label, write=False) %}<form method="post" action="{{ url_for('step_action', name=name, action=a) }}" class="inline"{% if write %} onsubmit="return confirm('{{ label }} in {{ target.label }}?')"{% endif %}>
+{% if write %}<label class="small"><input type="checkbox" name="confirm" value="yes"> I understand this changes the org</label> {% endif %}
+<button {{ 'disabled' if busy }} class="{{ 'warnbtn' if write }}">{{ label }}</button></form>{% endmacro %}
+{% if st.key == 'connect' %}{{ btn('resolve', 'Check the org' if st.status != 'Done' else 'Check again') }}{% endif %}
+{% if st.key == 'catalog' %}{{ btn('catalog_plan', 'Plan (read-only)') }} {{ btn('catalog_apply', 'Create in Revenue Cloud', True) }} {{ btn('catalog_rollback', 'Roll back', True) }}{% endif %}
+{% if st.key == 'reconcile' %}{{ btn('reconcile', 'Reconcile') }}{% endif %}
+</div>{% endif %}{% endif %}
+{% if st.links %}<p class="small">{% for label, target in st.links %}{% if target.startswith('file:') %}<a href="{{ url_for('download', name=name, fname=target[5:]) }}">{{ label }}</a>{% else %}<a href="{{ url_for(target, name=name) }}">{{ label }}</a>{% endif %}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>{% endif %}
+</div></li>{% endfor %}
+</ol>
+{% endblock %}

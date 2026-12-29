@@ -1,0 +1,52 @@
+"""A practice Revenue Cloud org: a folder inside the run that behaves like an empty Revenue Cloud
+catalog (standard price book, the common selling models, the bundle relationship type).
+
+Lets anyone click through check -> plan -> apply -> rollback in the web app without touching a real
+org. Everything is written to <run>/practice_org/*.json.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+MODELS = [("One-Time", "OneTime", None, None), ("Term Monthly", "TermDefined", 1, "Months"),
+          ("Term Annual", "TermDefined", 1, "Annual"), ("Evergreen Monthly", "Evergreen", 1, "Months"),
+          ("Evergreen Annual", "Evergreen", 1, "Annual")]
+
+
+def create(run_dir: Path) -> Path:
+    d = Path(run_dir) / "practice_org"
+    d.mkdir(exist_ok=True)
+    data = {
+        "Pricebook2": [{"Id": "01sPRACTICE0001", "Name": "Standard Price Book", "IsStandard": True, "IsActive": True}],
+        "ProductSellingModel": [{"Id": f"0jPPRACTICE000{i}", "Name": n, "SellingModelType": t, "PricingTerm": term,
+                                 "PricingTermUnit": unit, "Status": "Active"} for i, (n, t, term, unit) in enumerate(MODELS)],
+        "ProductRelationshipType": [{"Id": "0yoPRACTICE0001", "Name": "Bundle to Bundle Component",
+                                     "MainProductRoleCat": "Bundle", "AssociatedProductRoleCat": "BundleComponent"}],
+        # one placeholder row per object so the folder connector knows the fields (removed below)
+        "Product2": [{"Id": "x", "Name": "", "ProductCode": "", "ExternalId": "", "Family": "", "Description": "",
+                      "IsActive": True, "Type": "", "ConfigureDuringSale": "", "IsAssetizable": False}],
+        "ProductSellingModelOption": [{"Id": "x", "Product2Id": "", "ProductSellingModelId": "", "IsDefault": True}],
+        "PricebookEntry": [{"Id": "x", "Product2Id": "", "Pricebook2Id": "", "ProductSellingModelId": "",
+                            "UnitPrice": 0, "IsActive": True, "CurrencyIsoCode": ""}],
+        "ProductComponentGroup": [{"Id": "x", "Name": "", "ParentProductId": "", "Code": "", "Sequence": 0,
+                                   "MinBundleComponents": 0, "MaxBundleComponents": 0}],
+        "ProductRelatedComponent": [{"Id": "x", "ParentProductId": "", "ChildProductId": "",
+                                     "ProductRelationshipTypeId": "", "ProductComponentGroupId": "", "Quantity": 0,
+                                     "MinQuantity": 0, "MaxQuantity": 0, "IsComponentRequired": False,
+                                     "IsDefaultComponent": False, "IsQuantityEditable": True,
+                                     "DoesBundlePriceIncludeChild": False, "Sequence": 0}],
+        "Account": [], "Order": [], "OrderItem": [], "Asset": [], "Quote": [], "QuoteLineItem": [],
+    }
+    fields = {}
+    for obj, recs in data.items():
+        if recs and recs[0].get("Id") == "x":
+            fields[obj] = list(recs[0])
+            data[obj] = []
+    for obj, recs in data.items():
+        (d / f"{obj}.json").write_text(json.dumps(recs, indent=1))
+    (d / "_fields.json").write_text(json.dumps(fields))
+    (d / "_org.json").write_text(json.dumps({"org_id": "00DPRACTICE", "org_name": "Practice Revenue Cloud org",
+                                             "edition": "Practice (offline)", "is_sandbox": True}))
+    return d
