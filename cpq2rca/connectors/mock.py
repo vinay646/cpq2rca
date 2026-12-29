@@ -127,6 +127,10 @@ class FolderConnector(Connector):
         if method == "POST":
             v = body["versions"][0]
             names = {s["name"] for s in v["steps"]}
+            for s in v["steps"]:  # like the live org (older API): unknown step fields are refused
+                if "hasNestedExplainability" in s:
+                    raise RuntimeError('Salesforce API error 400: [{"errorCode":"JSON_PARSER_ERROR","message":'
+                                       '"Unrecognized field \\"hasNestedExplainability\\""}]')
             if len(names) != len(v["steps"]):
                 raise RuntimeError("Salesforce API error 400: duplicate step name")
             for s in v["steps"]:

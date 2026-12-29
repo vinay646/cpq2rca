@@ -752,6 +752,12 @@ def copy_payload(base: dict, rule_steps: list[dict]) -> tuple[dict, str]:
     kids = {s.get("parentStep") for s in steps if s.get("actionType") == "ManualDiscount"}
     anchor = next((s for s in tops if s["name"] in kids or s.get("actionType") == "ManualDiscount"), None)
     at = anchor["sequenceNumber"] if anchor else (tops[-1]["sequenceNumber"] + 1 if tops else 1)
+    # the org's API version decides which step fields exist: give the added steps only fields its own steps carry
+    known = set().union(*(s.keys() for s in steps)) if steps else None
+    if known:
+        core = {"name", "stepType", "parentStep", "sequenceNumber", "actionType", "customElement", "description",
+                "advancedCondition"}
+        rule_steps = [{k: v for k, v in s.items() if k in known or k in core} for s in rule_steps]
     groups = [s for s in rule_steps if not s.get("parentStep")]
     for s in tops:
         if s.get("sequenceNumber", 0) >= at:
