@@ -175,6 +175,7 @@ def as_of_date(manifest: dict) -> date:
 
 
 FLAG_TEXT = {
+    "no_product": ("block", "Line has no product (the product was probably deleted)"),
     "product_missing": ("block", "Product not in the extracted catalog"),
     "no_price": ("block", "Line without a net price"),
     "product_inactive": ("review", "Inactive product: reactivate in Revenue Cloud or swap"),
@@ -304,7 +305,9 @@ def readiness(ds) -> dict | None:
         for s in subs:
             groups[(root(s), s.get("SBQQ__SegmentKey__c") or "", s.get("SBQQ__SegmentIndex__c") or "")].append(s)
             p = products.get(s.get("SBQQ__Product__c"))
-            if not p:
+            if not s.get("SBQQ__Product__c"):
+                flags["no_product"] += 1
+            elif not p:
                 flags["product_missing"] += 1
             elif p.get("IsActive") is False:
                 flags["product_inactive"] += 1
@@ -456,7 +459,8 @@ def findings(rd: dict | None, finding) -> list[dict]:
     blocked = [c for c in rd["contracts"] if c["decision"] == "Fix data first"]
     if blocked:
         out.append(finding("High", "Transactions", f"{len(blocked)} active contract(s) cannot migrate until data is fixed",
-                           "Lines point at products missing from the catalog or have no net price.",
+                           "Lines have no product, point at a product missing from the catalog, or have no net "
+                           "price.",
                            [f"{c['number']} ({c['account']}): {'; '.join(c['reasons'][:2])}" for c in blocked],
                            "Fix the subscription data in CPQ, then re-run the extract."))
     if dec["Migrate with review"]:
