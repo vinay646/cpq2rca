@@ -270,6 +270,11 @@ class SalesforceConnector(Connector):
             return False, json.dumps(r)[:500]
         return True, ""
 
+    def rest(self, method: str, path: str, body=None):
+        """Call a REST resource under /services/data/vXX.X (e.g. connect/business-rules/expression-set/ID).
+        Raises RuntimeError with Salesforce's message on 4xx/5xx."""
+        return self._send(method, f"{self.api}/{path.lstrip('/')}", **({"json": body} if body is not None else {}))
+
     def invoke_action(self, name: str, inputs: dict) -> tuple[bool, str]:
         """Run a standard invocable action (e.g. refreshDecisionTable). Returns (ok, message)."""
         try:

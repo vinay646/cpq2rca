@@ -116,8 +116,8 @@ def main(argv=None):
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
     p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
-                                       "(plan / apply / rollback)")
-    p.add_argument("action", choices=["plan", "apply", "rollback"])
+                                       "(plan / apply / rollback / inspect)")
+    p.add_argument("action", choices=["plan", "apply", "rollback", "inspect"])
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
@@ -175,6 +175,33 @@ def main(argv=None):
         s = pricing_load.write_plan(Dataset(out), out, logo=args.logo)
         print(f"Pricing: {s['schedules']} discount schedule(s), {s['tiers']} tier record(s) | price rules "
               f"{s['rules']} | block prices {s['block_prices']} -> {out / 'pricing'}")
+        plan = json.loads((out / "pricing" / "plan.json").read_text())
+        mask = re.compile(r"(?<![A-Za-z_])'[^']*'|\b(?:equals|not equals|less than|greater than|starts with|contains)"
+                          r" [^;]*")
+        for i, r in enumerate(plan["rules"], 1):  # no rule names or values in logs: element, fields, kinds
+            if r["status"] == "Not migrated":
+                continue
+            when = [mask.sub(lambda m: m.group(0).split(" ")[0] + " X" if " " in m.group(0) else "X", w)
+                    for w in r["when"]]
+            when = [re.sub(r"\(summary variable [^)]*\)", "(summary variable)", w) for w in when]
+            what = [re.sub(r"(=|OverrideAmount|Percentage|Amount) [^,;)]+", r"\1 X", d)[:160] for d in r["design"]]
+            print(f"  price rule {i}: {r['status']} | {r['element']} | {r.get('event')} | when {when} | sets {what}")
+        if args.action == "inspect":
+            r = pricing_load.inspect(make_connector(args.target))
+            for p in r["procedures"]:
+                print(f"  procedure {p['ApiName']} usage={p['UsageType']} active={bool(p['active_version'])} "
+                      f"versions={p['versions']}{' (cpq2rca copy)' if p['ours'] else ''}")
+            if r.get("base"):
+                print(f"  base: {r['base']}")
+            for line in r["outline"]:
+                print(f"    {line}")
+            for node, attrs in ((r.get("context") or {}).get("nodes") or {}).items():
+                print(f"  context node {node}: {len(attrs)} tags: {', '.join(attrs)[:1500]}")
+            if r.get("context"):
+                print(f"  context keys: {r['context']['keys']}")
+            for e in r["errors"]:
+                print(f"  error: {e}")
+            return
         if args.action != "plan":
             if not args.target:
                 raise SystemExit("--target is required for apply and rollback")

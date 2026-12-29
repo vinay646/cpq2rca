@@ -470,3 +470,79 @@ def _workbook(tr: dict, path: Path, logo=None) -> None:
            [(b["product"], b["lower"], b["upper"], b["price"], "Rebuild by hand: no block-price element")
             for b in tr["blocks"]], [20, 8, 8, 10, 50])
     wb.save(path)
+
+
+# ------------------------------------------------------------------ pricing procedure (inspect / copy)
+ES_PATH = "connect/business-rules/expression-set"
+
+
+def procedures(conn) -> list[dict]:
+    """Pricing procedures in the org with their active version, most likely default first."""
+    sets = _q(conn, "ExpressionSet", ["Id", "ApiName", "Name", "InterfaceSourceType", "UsageType", "Description"]) or []
+    vers = _q(conn, "ExpressionSetVersion", ["Id", "ApiName", "ExpressionSetId", "IsActive", "VersionNumber"]) or []
+    out = []
+    for s in sets:
+        if (s.get("InterfaceSourceType") or "") != "PricingProcedure":
+            continue
+        vs = [v for v in vers if v.get("ExpressionSetId") == s["Id"]]
+        act = next((v for v in vs if v.get("IsActive")), None)
+        out.append({**s, "active_version": act and act["Id"], "versions": len(vs),
+                    "ours": (s.get("Description") or "").startswith(MARK)})
+    out.sort(key=lambda s: (s["ours"], not s["active_version"], "default" not in (s.get("ApiName") or "").lower(),
+                            s.get("ApiName") or ""))
+    return out
+
+
+def inspect(conn) -> dict:
+    """Read-only look at the org's pricing procedures, the default one's step outline and its context."""
+    procs = procedures(conn)
+    res = {"procedures": [{k: p.get(k) for k in ("ApiName", "Name", "UsageType", "active_version", "versions", "ours")}
+                          for p in procs], "outline": [], "context": None, "errors": []}
+    base = next((p for p in procs if not p["ours"] and p["active_version"]), None)
+    if not base or not hasattr(conn, "rest"):
+        return res
+    try:
+        d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
+    except RuntimeError as e:
+        res["errors"].append(f"read {base['ApiName']}: {e}"[:400])
+        return res
+    v = next((x for x in d.get("versions", []) if x.get("enabled")), (d.get("versions") or [{}])[0])
+    res["base"] = {"apiName": d.get("apiName"), "usageType": d.get("usageType"),
+                   "resourceInitializationType": d.get("resourceInitializationType"),
+                   "context": [c.get("name") for c in d.get("contextDefinitions") or []],
+                   "steps": len(v.get("steps") or []), "variables": len(v.get("variables") or [])}
+    for s in sorted([s for s in v.get("steps") or [] if not s.get("parentStep")], key=lambda s: s.get("sequenceNumber", 0)):
+        kids = [k for k in v.get("steps") or [] if k.get("parentStep") == s["name"]]
+        acts = [k.get("actionType") for k in sorted(kids, key=lambda k: k.get("sequenceNumber", 0)) if k.get("actionType")]
+        res["outline"].append(f"{s.get('sequenceNumber')}. {s['name']} [{s.get('stepType')}"
+                              f"{': ' + s['actionType'] if s.get('actionType') else ''}"
+                              f"{': ' + ', '.join(acts) if acts else ''}]")
+    ctx = (d.get("contextDefinitions") or [{}])[0]
+    if ctx.get("id"):
+        try:
+            c = conn.rest("GET", f"connect/context-definitions/{ctx['id']}")
+            res["context"] = _context_summary(c)
+        except RuntimeError as e:
+            res["errors"].append(f"read context {ctx.get('name')}: {e}"[:400])
+    return res
+
+
+def _context_summary(c: dict) -> dict:
+    """Node -> attribute (tag) names, from a context-definition GET (shape varies by release: walk it)."""
+    nodes = {}
+
+    def walk(x, node=None):
+        if isinstance(x, dict):
+            name = x.get("name") or x.get("developerName")
+            if "attributes" in x or "contextAttributes" in x:
+                attrs = x.get("attributes") or x.get("contextAttributes") or []
+                nodes[name or "?"] = sorted({(a.get("name") or a.get("developerName") or "?") for a in attrs
+                                             if isinstance(a, dict)})
+            for k, val in x.items():
+                if k not in ("attributes", "contextAttributes"):
+                    walk(val, name)
+        elif isinstance(x, list):
+            for i in x:
+                walk(i, node)
+    walk(c)
+    return {"keys": sorted(c.keys())[:20], "nodes": {k: v for k, v in nodes.items()}}
