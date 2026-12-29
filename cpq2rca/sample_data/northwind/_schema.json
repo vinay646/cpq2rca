@@ -30,7 +30,12 @@
       "type": "picklist",
       "custom": true,
       "formula": false,
-      "reference_to": []
+      "reference_to": [],
+      "picklist_values": [
+        "US",
+        "EU",
+        "APAC"
+      ]
     }
   ],
   "SBQQ__Quote__c": [
@@ -56,7 +61,12 @@
       "type": "picklist",
       "custom": true,
       "formula": false,
-      "reference_to": []
+      "reference_to": [],
+      "picklist_values": [
+        "US",
+        "EU",
+        "APAC"
+      ]
     },
     {
       "name": "Company_Size__c",
@@ -82,7 +92,12 @@
       "type": "picklist",
       "custom": true,
       "formula": false,
-      "reference_to": []
+      "reference_to": [],
+      "picklist_values": [
+        "US",
+        "EU",
+        "APAC"
+      ]
     },
     {
       "name": "Partner_Tier__c",
@@ -116,7 +131,12 @@
       "type": "picklist",
       "custom": true,
       "formula": false,
-      "reference_to": []
+      "reference_to": [],
+      "picklist_values": [
+        "US",
+        "EU",
+        "APAC"
+      ]
     }
   ],
   "OpportunityLineItem": [
@@ -126,7 +146,12 @@
       "type": "picklist",
       "custom": true,
       "formula": false,
-      "reference_to": []
+      "reference_to": [],
+      "picklist_values": [
+        "US",
+        "EU",
+        "APAC"
+      ]
     }
   ],
   "Order": [
@@ -156,7 +181,12 @@
       "type": "picklist",
       "custom": true,
       "formula": false,
-      "reference_to": []
+      "reference_to": [],
+      "picklist_values": [
+        "US",
+        "EU",
+        "APAC"
+      ]
     }
   ]
 }

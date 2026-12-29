@@ -387,6 +387,7 @@ class SalesforceConnector(Connector):
                 "custom": bool(f.get("custom")),
                 "formula": bool(f.get("calculated")),
                 "reference_to": f.get("referenceTo") or [],
+                "picklist_values": [v["value"] for v in f.get("picklistValues") or [] if v.get("active", True)],
                 "required": bool(f.get("createable")) and not f.get("nillable", True)
                 and not f.get("defaultedOnCreate") and f.get("type") != "boolean",
             }
