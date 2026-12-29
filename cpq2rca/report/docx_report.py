@@ -63,11 +63,19 @@ def _table(doc, headers, rows, widths=None, font=9):
         run.font.color.rgb = _rgb("FFFFFF")
         _shade(c, NAVY)
     for ri, row in enumerate(rows):
-        cells = t.add_row().cells
+        r = t.add_row()
+        # Keep each row on one page (otherwise a row's bottom edge can spill onto the next page).
+        r._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        cells = r.cells
         for i, v in enumerate(row):
             cells[i].text = ""
             p = cells[i].paragraphs[0]
-            if isinstance(v, tuple):  # (text, color, bold)
+            if isinstance(v, list):  # [(text, bold), ...] runs, e.g. bold title + detail
+                for text, bold in v:
+                    run = p.add_run(text)
+                    run.bold = bold
+                    run.font.size = Pt(font)
+            elif isinstance(v, tuple):  # (text, color, bold)
                 run = p.add_run(str(v[0]))
                 run.font.color.rgb = _rgb(v[1])
                 run.bold = v[2] if len(v) > 2 else False
@@ -76,6 +84,8 @@ def _table(doc, headers, rows, widths=None, font=9):
             run.font.size = Pt(font)
             if ri % 2:
                 _shade(cells[i], "F5F8FB")
+    # Repeat the header row when a table continues on the next page.
+    t.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
     if widths:
         t.autofit = False
         grid = t._tbl.tblGrid
@@ -87,6 +97,17 @@ def _table(doc, headers, rows, widths=None, font=9):
                 row.cells[i].width = Cm(w)
     doc.add_paragraph()
     return t
+
+
+def _environment(org: dict) -> str:
+    if org.get("is_sandbox"):
+        return "Sandbox"
+    edition = org.get("edition") or ""
+    if "developer" in edition.lower():
+        return "Developer Edition (not production)"
+    if org.get("is_sandbox") is False:
+        return f"Production ({edition})" if edition else "Production"
+    return "-"
 
 
 def _field_page(paragraph):
@@ -237,7 +258,7 @@ def write_configuration_document(result: dict, path: str | Path, logo=None) -> P
     except ValueError:
         pass
     for k, v in (("Organisation", org.get("org_name", "-")), ("Org ID", org.get("org_id", "-")),
-                 ("Environment", "Sandbox" if org.get("is_sandbox") else "Production" if org.get("is_sandbox") is False else "-"),
+                 ("Environment", _environment(org)),
                  ("CPQ package", ", ".join(f"{p['name']} {p['version']}" for p in org.get("packages", [])) or "-"),
                  ("Currencies", ", ".join(s.get("currencies") or []) or "Single currency"),
                  ("Extracted", extracted), ("Prepared by", COMPANY)):
@@ -301,7 +322,7 @@ def write_configuration_document(result: dict, path: str | Path, logo=None) -> P
     if result["findings"]:
         _table(doc, ["Severity", "Area", "Finding", "Recommended action"],
                [((f["severity"], SEV_COLOR[f["severity"]], True), f["area"],
-                 f["title"] + (f"\n{f['detail']}" if f["detail"] else ""), f["action"])
+                 [(f["title"], True)] + ([("\n" + f["detail"], False)] if f["detail"] else []), f["action"])
                 for f in result["findings"]], widths=[1.8, 2.8, 7.6, 4.8], font=8.5)
     else:
         doc.add_paragraph("No issues detected.")

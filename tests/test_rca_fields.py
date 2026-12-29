@@ -245,3 +245,12 @@ def test_draft_quote_term_wording(run):
     qt = next(i for i in r["items"] if i["name"] == "QT-0003")  # Draft in the sample
     assert qt["approach"] == "Retire" and "not printed in quote documents until it is approved" in qt["summary"]
     assert finding(r, "inactive or draft rule(s)")
+
+
+def test_environment_label():
+    from cpq2rca.report.docx_report import _environment
+
+    assert _environment({"is_sandbox": True, "edition": "Enterprise Edition"}) == "Sandbox"
+    assert _environment({"is_sandbox": False, "edition": "Developer Edition"}) == "Developer Edition (not production)"
+    assert _environment({"is_sandbox": False, "edition": "Enterprise Edition"}) == "Production (Enterprise Edition)"
+    assert _environment({}) == "-"
