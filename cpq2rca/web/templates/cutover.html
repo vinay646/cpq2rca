@@ -6,6 +6,7 @@
 {% else %}{% set ts = rd.summary %}
 <div class="sub">Live business in CPQ as of {{ rd.as_of }}. Each active contract is rebuilt as one activated
 Revenue Cloud order from today's position, because Revenue Cloud can only amend, renew and cancel assets created by an order.</div>
+{% for w in rd.warnings or [] %}<div class="flash">{{ w }}</div>{% endfor %}
 <div class="card"><p><b>Recommended: option {{ rd.recommendation.option }} &ndash; {{ rd.recommendation.title }}</b></p>
 <ul>{% for w in rd.recommendation.why %}<li>{{ w }}</li>{% endfor %}</ul>
 <p class="small muted">{{ ts.contracts }} contracts &middot; {{ ts.subscriptions }} subscription records collapsed to {{ ts.lines }} lines &middot;
