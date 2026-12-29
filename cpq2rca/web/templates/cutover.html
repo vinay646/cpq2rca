@@ -36,6 +36,30 @@ net value {{ '{:,.2f}'.format(ts.net_value) }} {{ ts.currencies|join('/') }} &mi
 {% for l in rd.lines %}<tr><td>{{ l.contract }}</td><td>{{ l.account }}</td><td>{{ l.product }}</td><td>{{ '%g'|format(l.quantity) }}</td>
 <td>{{ '{:,.0f}'.format(l.net_value) }}</td><td>{{ l.start }}</td><td>{{ l.end or 'Evergreen' }}</td><td>{{ l.segment }}</td><td>{{ l.source_records }}</td></tr>{% endfor %}</table></div>
 
+{% elif tab == 'load' %}{% set ls = load.summary %}
+<div class="sub">Request bodies for Revenue Cloud's Place Sales Transaction API, built from this analysis. Nothing has been loaded.
+Values only the target org knows are tokens listed in <code>lookups.csv</code>.
+<a href="{{ url_for('download', name=name, fname='load.zip') }}">Download all load files (zip)</a></div>
+<div class="grid">{% for st, n in ls.by_status.items() %}<div class="card kpi"><div class="l">{{ st }}</div><div class="v">{{ n }}</div></div>{% endfor %}
+<div class="card kpi"><div class="l">Target values to look up</div><div class="v">{{ ls.lookups }}</div></div></div>
+<div class="tbl"><table><tr><th>File</th><th>Source</th><th>Account</th><th>Lines</th><th>Status</th><th>Checks</th></tr>
+{% for p in load.payloads %}<tr><td><code>{{ p.file }}</code></td><td>{{ p.source }}</td><td>{{ p.account }}</td><td>{{ p.lines }}</td><td>{{ p.status }}</td>
+<td class="small">{% for c in p.checks %}<div>{{ c.level }}: {{ c.message }}</div>{% endfor %}</td></tr>{% endfor %}</table></div>
+{% if load.manual %}<h3>Manual steps</h3><div class="tbl"><table><tr><th>Source</th><th>Account</th><th>Step</th></tr>
+{% for x in load.manual %}<tr><td>{{ x.source }}</td><td>{{ x.account }}</td><td class="small">{{ x.step }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% if load.skipped %}<h3>Not loaded</h3><div class="tbl"><table><tr><th>Source</th><th>Account</th><th>Reason</th></tr>
+{% for x in load.skipped %}<tr><td>{{ x.source }}</td><td>{{ x.account }}</td><td class="small">{{ x.reason }}</td></tr>{% endfor %}</table></div>{% endif %}
+
+{% elif tab == 'recon' %}{% set rs = recon.summary %}
+<div class="sub">Revenue Cloud compared with the load files on {{ recon.reconciled_at|nicedate }}{% if recon.target %} ({{ recon.target }}){% endif %}.
+<a href="{{ url_for('download', name=name, fname='Reconciliation.xlsx') }}">Reconciliation.xlsx</a></div>
+{% for n in recon.notes %}<div class="flash">{{ n }}</div>{% endfor %}
+<div class="card"><p><b>{{ rs.verdict }}</b></p><p class="small muted">Orders {% for k, v in rs.by_status.items() %}{{ k }}: {{ v }} &middot; {% endfor %}
+asset differences {{ rs.asset_mismatches }} of {{ rs.assets_checked }} &middot; quotes found {{ rs.quotes_loaded }} of {{ rs.quotes }}</p></div>
+<div class="tbl"><table><tr><th>Order reference</th><th>Source</th><th>Account</th><th>Status</th><th>Lines (expected / loaded)</th><th>Differences</th></tr>
+{% for o in recon.orders %}<tr><td>{{ o.order }}</td><td>{{ o.source }}</td><td>{{ o.account }}</td><td>{{ o.status }}</td><td>{{ o.expected_lines }} / {{ o.loaded_lines }}</td>
+<td class="small">{{ o.differences|join('; ') }}</td></tr>{% endfor %}</table></div>
+
 {% else %}
 <div class="sub">Products owned outright (one-time sales). They are added to the account's migration order with a one-time selling model.</div>
 <div class="tbl"><table><tr><th>Asset</th><th>Account</th><th>Product</th><th>Quantity</th><th>Status</th><th>Decision</th></tr>

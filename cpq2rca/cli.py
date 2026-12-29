@@ -94,6 +94,10 @@ def main(argv=None):
         p.add_argument("--out", required=True)
         p.add_argument("--ai", action="store_true")
         p.add_argument("--logo")
+    p = sub.add_parser("reconcile", help="compare Revenue Cloud after the load with the load files (read-only)")
+    p.add_argument("--out", required=True, help="the run folder that holds load/")
+    p.add_argument("--target", required=True, help="Revenue Cloud org: sf:ALIAS | token | folder:PATH")
+    p.add_argument("--logo")
     p = sub.add_parser("serve")
     p.add_argument("--runs", default="runs")
     p.add_argument("--host", default="127.0.0.1")
@@ -110,6 +114,17 @@ def main(argv=None):
     if args.cmd == "serve":
         serve(args.runs, args.host, args.port)
         return
+    if args.cmd == "reconcile":
+        from . import reconcile
+
+        r = reconcile.run(make_connector(args.target), args.out, args.target, logo=args.logo)
+        s = r["summary"]
+        print(f"Reconciliation: {s['verdict']} | orders {s['by_status']} | asset differences "
+              f"{s['asset_mismatches']} of {s['assets_checked']} | quotes found {s['quotes_loaded']} of {s['quotes']}")
+        for n in r["notes"]:
+            print(f"  note: {n}")
+        print(f"Wrote {Path(args.out) / 'Reconciliation.xlsx'}")
+        return
     if args.cmd in ("run", "extract"):
         conn = make_connector(args.source)
         print(f"Extracting from {args.source} -> {args.out}")
@@ -120,6 +135,10 @@ def main(argv=None):
             return
     if args.cmd in ("run", "analyse"):
         r = pipeline.analyse(args.out, ai=args.ai, progress=say)
+        if r.get("load"):
+            ls = r["load"]["summary"]
+            print(f"Load files: {ls['orders']} orders ({ls['order_lines']} lines), {ls['quotes']} quotes "
+                  f"{ls['by_status']} | {ls['lookups']} target values to look up -> {Path(args.out) / 'load'}")
         s = r["summary"]
         print(f"Explained {s['items']} items | complexity {s['complexity_rating']} | "
               f"effort ~{s['effort_days']} days | approach {s['by_approach']}")

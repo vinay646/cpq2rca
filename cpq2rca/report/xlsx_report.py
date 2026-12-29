@@ -175,6 +175,14 @@ def write_inventory(result: dict, path: str | Path, logo=None) -> Path:
                    [(a["name"], a["account"], a["product"], a["quantity"], a["status"], "Yes" if a["child"] else "",
                      a["decision"]) for a in rd["assets"]],
                    [30, 26, 40, 10, 12, 10, 30])
+    load = result.get("load")
+    if load:
+        _sheet(wb, "Load Files", ["File", "Source", "Account", "Lines", "Status", "Checks"],
+               [(p["file"], p["source"], p["account"], p["lines"], p["status"],
+                 "\n".join(f"{c['level']}: {c['message']}" for c in p["checks"])) for p in load["payloads"]]
+               + [("(not loaded)", x["source"], x["account"], "", "skipped", x["reason"]) for x in load["skipped"]]
+               + [("(manual)", x["source"], x["account"], "", "manual", x["step"]) for x in load["manual"]],
+               [34, 28, 24, 7, 10, 90])
     segs = s.get("transaction_segments") or {}
     _sheet(wb, "Record Counts", ["CPQ object", "API name", "Records", "Suggested RCA target"],
            [(BY_NAME[o].label if o in BY_NAME else o, o, c, BY_NAME[o].rca_target if o in BY_NAME else "")
