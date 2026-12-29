@@ -7,7 +7,7 @@
 <a href="{{ url_for('dashboard', name=name) }}">Dashboard</a>
 <a href="{{ url_for('items', name=name) }}">Configuration</a>
 <a href="{{ url_for('findings', name=name) }}">Findings</a>
-<a href="{{ url_for('fields', name=name) }}">Custom fields</a>
+<a href="{{ url_for('fields', name=name) }}">Fields</a>
 <a href="{{ url_for('home') }}">All runs</a></nav>{% endif %}
 {% if tester_mode %}<div class="who">
 {% if viewer %}<span class="small">Connected: <b>{{ viewer.display_name or viewer.username or viewer.org_id }}</b>{% if viewer.username %} ({{ viewer.username }}){% endif %}</span>

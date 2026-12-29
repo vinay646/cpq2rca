@@ -138,6 +138,14 @@ Beyond CPQ configuration it also inventories:
 - **Active vs. total** subscriptions, assets and contracts, and quotes created in the last 12 months, so the
   transactional scope is not overstated by ended records.
 
+- **RCA target fields**: for each RCA object the CPQ data moves to (Product2, selling-model options, price book
+  entries, component groups, related components, attributes, price adjustment schedules and tiers, contract item
+  prices, cost book entries, Quote, Quote Line Item, Asset, Asset State Period), every field Revenue Cloud requires,
+  the fields this migration recommends, which fields can only be set once, the allowed picklist values, and the CPQ
+  field that supplies each value. Config records are checked for blanks in those fields. It also lists the Product
+  Selling Models the products need (from CPQ subscription settings), and custom fields that duplicate a standard
+  RCA field. See "RCA schema" below.
+
 For a folder source, add `_schema.json` and `_automation.json` to include these (see `cpq2rca/sample_data`).
 
 **Approach scoring:**
@@ -162,6 +170,34 @@ Effort rates are in `explain.EFFORT` and cover configuration only. Calibrate the
 - in-flight subscriptions (active vs. total)
 - custom automation on CPQ objects to rebuild, and validation rules to recreate
 - custom fields to recreate on RCA objects, twin-field pairs, and twin fields with mismatched types
+- CPQ records with blanks in fields RCA requires, required RCA fields with no CPQ equivalent, Product Selling
+  Models to create, and custom fields that match a standard RCA field
+
+## RCA schema
+
+Which RCA fields are required comes from `cpq2rca/knowledge/rca_schema.json`. It is built from the Revenue Cloud
+describe snapshot (Winter '27, API 68.0) and ERD in Salesforce Labs'
+[Revenue Cloud Foundations](https://github.com/SalesforceLabs/revenue-cloud-foundations) repository (Apache-2.0;
+see `cpq2rca/knowledge/NOTICE`). Each field is ranked:
+
+| Importance | Meaning |
+|---|---|
+| Required | Must be supplied when the record is inserted |
+| Recommended | Optional in the schema, but needed for the migrated data to behave as it did in CPQ |
+| Set once (create-only) | Cannot be changed after insert, so it must be right on the first load |
+| Defaulted | Required, but Salesforce fills a default (e.g. owner) |
+| Optional | Everything else |
+
+The CPQ-to-RCA field map and the recommended list are in `cpq2rca/rca_fields.py`. To refresh the schema for a new
+Revenue Cloud release:
+
+```bash
+git clone --depth 1 https://github.com/SalesforceLabs/revenue-cloud-foundations /tmp/rcf
+python tools/build_rca_schema.py /tmp/rcf
+pytest tests/test_rca_fields.py
+```
+
+The test fails if a mapped field no longer exists in the new schema.
 
 ## Optional AI polish
 
@@ -177,6 +213,9 @@ cpq2rca/connectors/       salesforce.py (REST, OAuth), mock.py (folder)
 cpq2rca/extract.py        Phase 1 extract
 cpq2rca/explain.py        rule explainer + complexity scoring
 cpq2rca/assess.py         findings, custom fields, graph, summary
+cpq2rca/rca_fields.py     RCA required/recommended fields, CPQ field map, selling models
+cpq2rca/knowledge/        rca_schema.json (from Salesforce Labs Revenue Cloud Foundations) + NOTICE
+tools/build_rca_schema.py rebuilds rca_schema.json for a new Revenue Cloud release
 cpq2rca/report/           docx and xlsx generators, branding (report/logo.png, bundled in the package)
 cpq2rca/web/              Flask UI (oauth.py: tester login)
 cpq2rca/sample_data/      synthetic CPQ org with deliberate issues
@@ -184,7 +223,8 @@ cpq2rca/sample_data/      synthetic CPQ org with deliberate issues
 
 ## Known limits / next steps
 
-- RCA targets are suggestions. Validate them against the target org's RCA release during mapping (Phase 2).
+- RCA targets are suggestions. Required fields come from a standard Revenue Cloud build; the target org may add
+  its own required custom fields or validation rules. Validate against the target org during mapping (Phase 2).
 - Uses REST query paging. Add Bulk API 2.0 before extracting large transactional volumes.
 - Not yet tested against a live org. Run it first on a client sandbox and compare its counts with SOQL.
 - Next phases: generate the mapping workbook, then the transform engine, a loader with a cross-reference table,

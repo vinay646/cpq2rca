@@ -1,0 +1,11 @@
+rca_schema.json is derived from Revenue Cloud Foundations by Salesforce Labs
+https://github.com/SalesforceLabs/revenue-cloud-foundations
+
+Copyright (c) 2026 Salesforce, Inc.
+Licensed under the Apache License, Version 2.0
+http://www.apache.org/licenses/LICENSE-2.0
+
+Changes: the describe snapshot (scripts/erd/schema_diff/264-schema.json) and the
+ERD field descriptions (docs/erds/data/*.json) were reduced to one compact entry
+per field (label, type, importance, references, short description) by
+tools/build_rca_schema.py. The source commit is recorded in the file's "source" section.

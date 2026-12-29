@@ -24,6 +24,7 @@ def analyse(run_dir: str | Path, ai: bool = False, progress=None) -> dict:
         "findings": fnds,
         "custom_fields": assess.custom_fields(items),
         "schema": assess.schema_inventory(ds, items),
+        "rca_fields": assess.rca_target_fields(ds),
         "graph": assess.graph(ds, items),
     }
     (run_dir / "analysis.json").write_text(json.dumps(result, indent=1, default=str))
