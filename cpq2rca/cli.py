@@ -115,6 +115,12 @@ def main(argv=None):
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
+    p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
+                                       "(plan / apply / rollback)")
+    p.add_argument("action", choices=["plan", "apply", "rollback"])
+    p.add_argument("--out", required=True)
+    p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
+    p.add_argument("--logo")
     p = sub.add_parser("serve")
     p.add_argument("--runs", default="runs")
     p.add_argument("--host", default="127.0.0.1")
@@ -156,6 +162,30 @@ def main(argv=None):
             else:
                 r = rules_load.rollback(conn, out, args.target)
                 print(f"Rules rollback: deleted {r['deleted']} | errors {len(r['errors'])}")
+            for (obj, msg), n in Counter((e["object"], e["error"]) for e in r["errors"]).most_common(10):
+                print(f"  error ({n}x) {obj}: {msg[:300]}")
+        return
+    if args.cmd == "pricing":
+        from collections import Counter
+
+        from . import pricing_load
+        from .model import Dataset
+
+        out = Path(args.out)
+        s = pricing_load.write_plan(Dataset(out), out, logo=args.logo)
+        print(f"Pricing: {s['schedules']} discount schedule(s), {s['tiers']} tier record(s) | price rules "
+              f"{s['rules']} | block prices {s['block_prices']} -> {out / 'pricing'}")
+        if args.action != "plan":
+            if not args.target:
+                raise SystemExit("--target is required for apply and rollback")
+            conn = make_connector(args.target)
+            if args.action == "apply":
+                r = pricing_load.apply(conn, Dataset(out), out, args.target)
+                print(f"Pricing apply: created {r['created']} | schedules {r['schedules']} | refreshed "
+                      f"{r['refreshed']} | errors {len(r['errors'])}")
+            else:
+                r = pricing_load.rollback(conn, out, args.target)
+                print(f"Pricing rollback: deleted {r['deleted']} | errors {len(r['errors'])}")
             for (obj, msg), n in Counter((e["object"], e["error"]) for e in r["errors"]).most_common(10):
                 print(f"  error ({n}x) {obj}: {msg[:300]}")
         return

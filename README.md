@@ -277,14 +277,40 @@ One constraint model per CPQ bundle (load the catalog first: the model's product
 associations point at the records the catalog load created). Option constraints (exclusion, dependency),
 validation rules, alert rules and selection rules (add, remove) on bundle components are translated to CML;
 conditions on component product codes, component quantities, summary variables that sum component
-quantity and configuration attributes (read as the product attribute's CML variable) are supported. Filter rules, quote-scope rules, conditions on quote / quote line / configuration
-attribute fields and show / hide / enable / disable actions are listed for manual rebuild with the reason.
+quantity and configuration attributes (read as the product attribute's CML variable) are supported; show /
+hide / enable / disable actions become CML `rule(..., "hide"|"disable", ...)`. Filter rules, quote-scope rules
+and conditions on quote / quote line fields are listed for manual rebuild with the reason.
 Output: `rules/Product_Rules_Plan.xlsx`, one `.cml` file per model, and the web **Product rules** page.
 Creating follows the Salesforce Labs recipe (ExpressionSet with UsageType Constraint, context definition,
 Type and Port associations, model text, activation through the constraint-version resource, which is what
 compiles the model: a syntax problem shows up as an activation error). Created sets carry
 `Description = cpq2rca:<CPQ bundle id>`; rollback (and catalog rollback, which runs it first) removes them.
 Always try each rule in the Revenue Cloud configurator after creating.
+
+## Pricing into Revenue Cloud (discount tiers with rollback, price-rule design)
+
+```bash
+cpq2rca pricing plan     --out runs/<run>                               # design + decision-table CSVs
+cpq2rca pricing apply    --out runs/<run> --target sf:<rca-org-alias>   # creates the discount tiers
+cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
+```
+
+- **Discount schedules** become Price Adjustment Tier records (load the catalog first) on a Volume price
+  adjustment schedule: Range schedules on the org's Range schedule (the shipped *Standard Price Adjustment
+  Tier* first, which the Volume Discount element reads), Slab schedules on a Slab schedule (created if the org
+  has none; a Tier Discount element must read it). CPQ upper bounds are exclusive, Revenue Cloud's inclusive,
+  so whole-number upper bounds drop by one. Tiers get the product's selling model and an effective date of
+  2000-01-01. The schedule is left inactive (tier writes fail on an active schedule; inactive schedules still
+  price, per Salesforce Labs' measurement). The tier decision tables are refreshed after create and rollback.
+  Rollback deletes tiers on products the tool created and schedules it created.
+- **Price rules** get a design, in CPQ evaluation order: the pricing-procedure element (Price Adjustment
+  Matrix, Formula Based Pricing, Decision Table Lookups, Manual Discount, Aggregate Price), when it applies,
+  what it sets, where it goes, and a decision-table CSV (lookup-object rows, or the rule's condition row).
+  Configurator-time and header-level rules are marked Manual. The tool does not edit the pricing procedure:
+  clone the active one, add the elements, simulate, then activate the clone.
+- **Block prices** are listed for manual rebuild.
+
+Output: `pricing/Pricing_Plan.xlsx`, `pricing/decision_tables/*.csv` and the web **Pricing design** page.
 
 ## RCA schema
 

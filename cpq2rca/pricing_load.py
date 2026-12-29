@@ -1,0 +1,472 @@
+"""Pricing: CPQ discount schedules, price rules and block prices -> Revenue Cloud pricing.
+
+What is created in the target org (and rolled back):
+  CPQ discount schedule + tiers   -> Price Adjustment Tier records on a Volume price adjustment schedule
+                                     (Range -> the org's Range schedule, read by the Volume Discount element of
+                                     the pricing procedure; Slab -> a Slab schedule, read by a Tier Discount
+                                     element), then the two tier decision tables are refreshed.
+
+What is designed but not created (the pricing procedure itself is not edited: Salesforce's guidance is to
+clone the active procedure, change the clone, simulate, then promote it, which is a person's call):
+  CPQ price rule                  -> the pricing element to add, its inputs, outputs and position
+  CPQ lookup price rule           -> a decision table (columns and rows written as CSV) + the element reading it
+  CPQ block price                 -> listed for manual rebuild (no block-price element in Revenue Cloud)
+
+Sources: Salesforce Labs revenue-cloud-foundations, skills pricing-setup/price-adjustment-schedules.md,
+pricing-procedures/elements/*.md, decision-tables/lifecycle-and-refresh.md (Release 264, API v68.0).
+
+Bounds: a CPQ tier's upper bound is exclusive, a Revenue Cloud tier's is inclusive, so whole-number upper
+bounds become upper - 1 (CPQ 1-100, 100-500, 500- -> Revenue Cloud 1-99, 100-499, 500-).
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .connectors.base import ObjectNotFound
+
+MARK = "cpq2rca:"
+EFFECTIVE_FROM = "2000-01-01T00:00:00.000Z"  # tiers apply to every pricing date (quotes repriced after cut-over)
+TABLES = {"Range": "Price_Adjustment_Tier_Decision_Table", "Slab": "Tiered_Adjustment_Tier_Decision_Table"}
+ELEMENT = {"Range": "Volume Discount", "Slab": "Tier Discount"}
+LINE_PRICE_FIELDS = {"SBQQ__SpecialPrice__c", "SBQQ__ListPrice__c", "SBQQ__CustomerPrice__c", "SBQQ__NetPrice__c",
+                     "SBQQ__RegularPrice__c", "SBQQ__PartnerPrice__c", "SBQQ__OriginalPrice__c"}
+LINE_DISCOUNT_FIELDS = {"SBQQ__AdditionalDiscount__c": "AdjustmentPercentage", "SBQQ__Discount__c":
+                        "AdjustmentPercentage", "SBQQ__AdditionalDiscountAmount__c": "AdjustmentAmount",
+                        "SBQQ__PartnerDiscount__c": "AdjustmentPercentage",
+                        "SBQQ__DistributorDiscount__c": "AdjustmentPercentage"}
+EVENT_ORDER = {"Before Calculate": 0, "On Calculate": 1, "After Calculate": 2, "On Initialization": -1}
+# CPQ quote-line fields with a standard sales transaction context tag (others need a custom tag)
+TAGS = {"SBQQ__ProductCode__c": "ProductCode", "SBQQ__ProductFamily__c": "ProductFamily (via Product)",
+        "SBQQ__Quantity__c": "Quantity", "SBQQ__ListPrice__c": "ListPrice", "SBQQ__NetPrice__c": "NetUnitPrice",
+        "SBQQ__SubscriptionTerm__c": "SubscriptionTerm", "SBQQ__StartDate__c": "StartDate",
+        "SBQQ__EndDate__c": "EndDate", "SBQQ__Product__c": "Product"}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _q(conn, obj, fields, where=""):
+    try:
+        have = conn.describe_fields(obj)
+    except ObjectNotFound:
+        return None
+    return conn.query_all(obj, [f for f in fields if f == "Id" or not have or f in have], where)
+
+
+def _errors(r) -> str:
+    return "; ".join(f"{e.get('statusCode', '')}: {e.get('message', '')}" for e in r.get("errors") or [])
+
+
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return int(f) if f == int(f) else f
+
+
+# ------------------------------------------------------------------ discount schedules
+def plan_schedules(ds) -> dict:
+    """CPQ discount schedules -> tier rows per product. Products are CPQ ids (resolved at apply time)."""
+    tiers = defaultdict(list)
+    for t in ds.get("SBQQ__DiscountTier__c"):
+        tiers[t.get("SBQQ__Schedule__c")].append(t)
+    users = defaultdict(set)
+    for p in ds.get("Product2"):
+        if p.get("SBQQ__DiscountSchedule__c"):
+            users[p["SBQQ__DiscountSchedule__c"]].add(p["Id"])
+    out, skipped = [], []
+    for s in ds.get("SBQQ__DiscountSchedule__c"):
+        src = f"Discount schedule {s.get('Name')}"
+        if s.get("SBQQ__Product__c"):
+            users[s["Id"]].add(s["SBQQ__Product__c"])
+        if not users[s["Id"]]:
+            skipped.append({"source": src, "reason": "not used by any product"})
+            continue
+        method = "Slab" if (s.get("SBQQ__Type__c") or "").lower() == "slab" else "Range"
+        unit = (s.get("SBQQ__DiscountUnit__c") or "Percent").lower()
+        notes, rows = [], []
+        if s.get("SBQQ__CrossProducts__c") or s.get("SBQQ__CrossOrders__c"):
+            notes.append("CPQ adds quantities across products / orders: turn on Use Cumulative Pricing on the "
+                         f"{ELEMENT[method]} element")
+        if (s.get("SBQQ__AggregationScope__c") or "").lower() == "group":
+            notes.append("CPQ aggregates by quote line group: Revenue Cloud tiers read the line quantity")
+        ts = sorted(tiers[s["Id"]], key=lambda t: (_num(t.get("SBQQ__LowerBound__c")) or 0))
+        if not ts:
+            skipped.append({"source": src, "reason": "has no tiers"})
+            continue
+        for t in ts:
+            lo, hi = _num(t.get("SBQQ__LowerBound__c")), _num(t.get("SBQQ__UpperBound__c"))
+            if t.get("SBQQ__Price__c") is not None:
+                ttype, val = "OverrideAmount", _num(t["SBQQ__Price__c"])
+            elif unit == "amount":
+                ttype, val = "AdjustmentAmount", _num(t.get("SBQQ__DiscountAmount__c"))
+            else:
+                ttype, val = "AdjustmentPercentage", _num(t.get("SBQQ__Discount__c"))
+            if val is None:
+                notes.append(f"{t.get('Name')}: no discount value, skipped")
+                continue
+            lo = max(1, lo or 0)
+            if hi is not None and isinstance(hi, int):
+                hi -= 1
+            elif hi is not None:
+                notes.append(f"{t.get('Name')}: fractional upper bound {hi} kept (Revenue Cloud bounds are inclusive)")
+            rows.append({"name": t.get("Name"), "LowerBound": lo, "UpperBound": hi, "TierType": ttype,
+                         "TierValue": val})
+        out.append({"id": s["Id"], "name": s.get("Name"), "source": src, "method": method,
+                    "products": sorted(users[s["Id"]]), "tiers": rows, "notes": notes})
+    return {"schedules": out, "skipped": skipped}
+
+
+# ------------------------------------------------------------------ price rules -> procedure design
+def _cond_text(c, svars) -> tuple[str, str]:
+    """(text, kind) kind: line / header / aggregate / formula"""
+    op = c.get("SBQQ__Operator__c") or "equals"
+    val = c.get("SBQQ__Value__c")
+    if c.get("SBQQ__FilterType__c") == "Variable":
+        val = f"summary variable {(svars.get(c.get('SBQQ__FilterVariable__c')) or {}).get('Name', '?')}"
+    elif c.get("SBQQ__FilterType__c") == "Formula":
+        val = f"formula {c.get('SBQQ__FilterFormula__c')}"
+    obj = c.get("SBQQ__Object__c") or ""
+    if c.get("SBQQ__TestedVariable__c"):
+        sv = svars.get(c["SBQQ__TestedVariable__c"]) or {}
+        return (f"{sv.get('SBQQ__AggregateFunction__c', 'Sum')} of {sv.get('SBQQ__AggregateField__c', '?')} "
+                f"(summary variable {sv.get('Name', '?')}) {op} {val}"), "aggregate"
+    if c.get("SBQQ__TestedFormula__c"):
+        return f"formula {c['SBQQ__TestedFormula__c']} {op} {val}", "formula"
+    f = c.get("SBQQ__Field__c") or "?"
+    if obj == "Quote":
+        return f"quote {f} {op} {val}", "header"
+    tag = TAGS.get(f)
+    return f"line {tag or f} {op} {val}", "line"
+
+
+def translate_price_rules(ds) -> list[dict]:
+    conds, acts = defaultdict(list), defaultdict(list)
+    for c in ds.get("SBQQ__PriceCondition__c"):
+        conds[c.get("SBQQ__Rule__c")].append(c)
+    for a in ds.get("SBQQ__PriceAction__c"):
+        acts[a.get("SBQQ__Rule__c")].append(a)
+    lqs = defaultdict(list)
+    for q in ds.get("SBQQ__LookupQuery__c"):
+        if q.get("SBQQ__PriceRule2__c"):
+            lqs[q["SBQQ__PriceRule2__c"]].append(q)
+    svars = {v["Id"]: v for v in ds.get("SBQQ__SummaryVariable__c")}
+    rules = sorted(ds.get("SBQQ__PriceRule__c"), key=lambda r: (
+        EVENT_ORDER.get(r.get("SBQQ__EvaluationEvent__c"), 1), _num(r.get("SBQQ__EvaluationOrder__c")) or 0))
+    out = []
+    for r in rules:
+        it = {"id": r["Id"], "rule": r.get("Name"), "event": r.get("SBQQ__EvaluationEvent__c") or
+              r.get("SBQQ__ConfiguratorEvaluationEvent__c") or "", "order": r.get("SBQQ__EvaluationOrder__c"),
+              "status": "", "element": "", "when": [], "design": [], "notes": [], "table": None}
+        if not r.get("SBQQ__Active__c"):
+            it.update(status="Not migrated", element="-", notes=["Inactive in CPQ"])
+            out.append(it)
+            continue
+        cs = sorted(conds[r["Id"]], key=lambda c: _num(c.get("SBQQ__Index__c")) or 0)
+        kinds = set()
+        for c in cs:
+            t, k = _cond_text(c, svars)
+            it["when"].append(t)
+            kinds.add(k)
+        if r.get("SBQQ__ConditionsMet__c") == "Any" and len(cs) > 1:
+            it["notes"].append("Any condition (OR): use one decision-table row per condition")
+        elif r.get("SBQQ__ConditionsMet__c") == "Custom":
+            it["notes"].append(f"Custom condition logic {r.get('SBQQ__AdvancedCondition__c')}: rebuild in the "
+                               "List Group filter")
+        if r.get("SBQQ__TargetObject__c") == "Configurator":
+            it.update(status="Manual", element="Product configurator (not the pricing procedure)")
+            it["notes"].append("Runs in the configurator: rebuild as a constraint-model default or rule (step 4)")
+            out.append(it)
+            continue
+        if "aggregate" in kinds:
+            it["design"].append("Aggregate Price element first: SUM the summary variable's field into a context "
+                                "tag, then test that tag")
+        if "formula" in kinds:
+            it["notes"].append("A condition tests a CPQ formula: recreate it as a Formula Based Pricing output tag")
+        guided = True
+        for a in sorted(acts[r["Id"]], key=lambda a: _num(a.get("SBQQ__Order__c")) or 0):
+            f, obj = a.get("SBQQ__Field__c") or "?", a.get("SBQQ__TargetObject__c") or ""
+            val, formula = a.get("SBQQ__Value__c"), a.get("SBQQ__Formula__c")
+            if a.get("SBQQ__SourceLookupField__c") or r.get("SBQQ__LookupObject__c"):
+                lo = r.get("SBQQ__LookupObject__c") or "?"
+                cols = [(q.get("SBQQ__TestedField__c"), q.get("SBQQ__LookupField__c"), q.get("SBQQ__Operator__c"))
+                        for q in lqs[r["Id"]]]
+                out_f = a.get("SBQQ__SourceLookupField__c") or "?"
+                it["element"] = it["element"] or "Decision Table Lookups (or Price Adjustment Matrix)"
+                it["design"].append(f"Decision table over {lo}: inputs " + ", ".join(
+                    f"{lf} ({op or 'equals'} the {tf} tag)" for tf, lf, op in cols) + f"; output {out_f} -> "
+                    f"context tag for {f}")
+                lf_file = ds.run_dir / "extract" / f"lookup__{lo}.json"
+                rows = json.loads(lf_file.read_text()) if lf_file.exists() else []
+                if rows:
+                    keep = [lf for _, lf, _ in cols] + [out_f]
+                    it["table"] = {"name": lo, "columns": keep, "rows": [[x.get(k) for k in keep] for x in rows]}
+                else:
+                    it["notes"].append(f"Lookup object {lo} data not in the extract: export its rows for the table")
+                if f not in TAGS and obj == "Quote Line":
+                    it["notes"].append(f"{f} has no standard context tag: add a custom tag mapped to the line field")
+            elif obj == "Quote":
+                it["element"] = it["element"] or "Aggregate Price / Formula Based Pricing (header)"
+                it["design"].append(f"Header field {f} = {formula or val}: compute on the transaction header")
+                it["notes"].append("Header-level charge: consider a fee product priced by the procedure instead")
+                guided = False
+            elif f in LINE_DISCOUNT_FIELDS and not formula:
+                ttype = LINE_DISCOUNT_FIELDS[f]
+                if kinds <= {"line", "header"} and cs:
+                    it["element"] = it["element"] or "Price Adjustment Matrix"
+                    it["design"].append(f"Decision table with one column per condition field and result "
+                                        f"AdjustmentType = {ttype}, AdjustmentValue = {val}")
+                    it["table"] = it["table"] or {
+                        "name": f"cpq2rca_{r['Id']}",
+                        "columns": [(c.get("SBQQ__Field__c") or "?") for c in cs] + ["AdjustmentType",
+                                                                                      "AdjustmentValue"],
+                        "rows": [[f"{c.get('SBQQ__Operator__c')} {c.get('SBQQ__Value__c')}" for c in cs] +
+                                 [ttype, val]]}
+                else:
+                    it["element"] = it["element"] or "Manual Discount"
+                    it["design"].append(f"{ttype} {val} on every line")
+            elif f in LINE_PRICE_FIELDS:
+                it["element"] = it["element"] or ("Formula Based Pricing" if formula else "Price Adjustment Matrix")
+                it["design"].append(f"{f} = {formula}" if formula else
+                                    f"OverrideAmount {val} (decision table keyed on the conditions)")
+                if formula:
+                    it["notes"].append("Check each field in the formula has a context tag; output to NetUnitPrice "
+                                       "(or an override tag read by a later element)")
+            else:
+                it["element"] = it["element"] or "Formula Based Pricing / Assignment"
+                it["design"].append(f"{obj} {f} = {formula or val or a.get('SBQQ__ValueField__c')}")
+                it["notes"].append(f"{f} needs a custom context tag")
+        if not acts[r["Id"]]:
+            it["notes"].append("No price actions")
+            guided = False
+        it["status"] = "Guided" if guided and it["design"] else "Manual"
+        it["position"] = {"Before Calculate": "after List Price, before the discount elements",
+                          "On Calculate": "with the discount elements",
+                          "After Calculate": "after discounts, before Aggregate Price"}.get(r.get(
+                              "SBQQ__EvaluationEvent__c"), "with the discount elements")
+        out.append(it)
+    return out
+
+
+def translate(ds) -> dict:
+    sch = plan_schedules(ds)
+    rules = translate_price_rules(ds)
+    blocks = [{"product": b.get("SBQQ__Product__c"), "lower": b.get("SBQQ__LowerBound__c"),
+               "upper": b.get("SBQQ__UpperBound__c"), "price": b.get("SBQQ__Price__c")}
+              for b in ds.get("SBQQ__BlockPrice__c")]
+    codes = {p["Id"]: p.get("ProductCode") or p.get("Name") for p in ds.get("Product2")}
+    for b in blocks:
+        b["product"] = codes.get(b["product"], b["product"])
+    return {"schedules": sch["schedules"], "skipped": sch["skipped"], "rules": rules, "blocks": blocks,
+            "counts": {"schedules": len(sch["schedules"]),
+                       "tiers": sum(len(s["tiers"]) * len(s["products"]) for s in sch["schedules"]),
+                       "rules": dict(Counter(r["status"] for r in rules)), "block_prices": len(blocks)},
+            "product_codes": codes}
+
+
+# ------------------------------------------------------------------ apply / rollback
+def _schedule(conn, method: str, ledger: dict) -> tuple[str | None, str]:
+    """The Volume schedule for this method: an existing one (the shipped Standard one first), else create one."""
+    have = _q(conn, "PriceAdjustmentSchedule", ["Id", "Name", "ScheduleType", "AdjustmentMethod", "IsActive",
+                                                "Description"]) or []
+    vol = [s for s in have if s.get("ScheduleType") == "Volume" and (s.get("AdjustmentMethod") or "Range") == method]
+    vol.sort(key=lambda s: ("standard" not in (s.get("Name") or "").lower(), s.get("Name") or ""))
+    if vol:
+        s = vol[0]
+        if s.get("IsActive"):  # tier writes fail on an active schedule; inactive schedules still price
+            r = conn.update("PriceAdjustmentSchedule", [{"Id": s["Id"], "IsActive": False}])[0]
+            if not r.get("success"):
+                return None, f"could not deactivate schedule {s.get('Name')}: {_errors(r)}"
+            ledger["deactivated"].append(s["Id"])
+        return s["Id"], f"existing schedule {s.get('Name')}"
+    r = conn.create("PriceAdjustmentSchedule", [{
+        "Name": f"CPQ2RCA {'Tiered' if method == 'Slab' else 'Volume'} discounts", "ScheduleType": "Volume",
+        "AdjustmentMethod": method, "IsActive": False, "Description": f"{MARK}schedule:{method}"}])[0]
+    if not r.get("success"):
+        return None, f"could not create a {method} schedule: {_errors(r)}"
+    ledger["created"].append({"object": "PriceAdjustmentSchedule", "id": r["id"], "source": f"{method} schedule"})
+    return r["id"], "new schedule (point the pricing element at it)"
+
+
+def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
+    tr = translate(ds)
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    if _q(conn, "PriceAdjustmentTier", ["Id"]) is None:
+        raise SystemExit("Price adjustment tiers are not available in the target org: is Salesforce Pricing on?")
+    ledger = {"action": "apply", "at": _now(), "target": target_label, "created": [], "errors": [],
+              "deactivated": [], "schedules": {}, "refreshed": []}
+    prods = _q(conn, "Product2", ["Id", "ExternalId", "ProductCode"]) or []
+    ours = {p["ExternalId"][len(MARK):]: p["Id"] for p in prods if (p.get("ExternalId") or "").startswith(MARK)}
+    psmo = defaultdict(list)
+    for o in _q(conn, "ProductSellingModelOption", ["Id", "Product2Id", "ProductSellingModelId"]) or []:
+        psmo[o.get("Product2Id")].append(o.get("ProductSellingModelId"))
+    existing = {(t.get("Product2Id"), t.get("PriceAdjustmentScheduleId"))
+                for t in _q(conn, "PriceAdjustmentTier", ["Id", "Product2Id", "PriceAdjustmentScheduleId"]) or []}
+    sched_id = {}
+    codes = tr["product_codes"]
+    recs, srcs = [], []
+    for s in tr["schedules"]:
+        for pid in s["products"]:
+            src = f"{s['source']} / {codes.get(pid, pid)}"
+            rca = ours.get(pid)
+            if not rca:
+                ledger["errors"].append({"object": "PriceAdjustmentTier", "source": src, "error": (
+                    "Product not created by the catalog load (load the catalog first; products that already "
+                    "existed in Revenue Cloud get their tiers by hand)")})
+                continue
+            if s["method"] not in sched_id:
+                sid, how = _schedule(conn, s["method"], ledger)
+                sched_id[s["method"]] = sid
+                ledger["schedules"][s["method"]] = how
+                if not sid:
+                    ledger["errors"].append({"object": "PriceAdjustmentSchedule", "source": s["source"], "error": how})
+            sid = sched_id[s["method"]]
+            if not sid:
+                continue
+            if (rca, sid) in existing:
+                ledger["errors"].append({"object": "PriceAdjustmentTier", "source": src,
+                                         "error": "Tiers already loaded: roll back to reload"})
+                continue
+            for psm in psmo.get(rca) or [None]:
+                for t in s["tiers"]:
+                    rec = {"PriceAdjustmentScheduleId": sid, "Product2Id": rca, "ProductSellingModelId": psm,
+                           "LowerBound": t["LowerBound"], "UpperBound": t["UpperBound"], "TierType": t["TierType"],
+                           "TierValue": t["TierValue"], "EffectiveFrom": EFFECTIVE_FROM}
+                    recs.append({k: v for k, v in rec.items() if v is not None})
+                    srcs.append(f"{src} {t['name']}")
+    if recs:
+        for src, r in zip(srcs, conn.create("PriceAdjustmentTier", recs)):
+            if r.get("success"):
+                ledger["created"].append({"object": "PriceAdjustmentTier", "id": r["id"], "source": src})
+            else:
+                ledger["errors"].append({"object": "PriceAdjustmentTier", "source": src, "error": _errors(r)})
+    made = {m for m, sid in sched_id.items() if sid}
+    if any(c["object"] == "PriceAdjustmentTier" for c in ledger["created"]):
+        for m in sorted(made):
+            ok, msg = conn.invoke_action("refreshDecisionTable", {"DecisionTableApiName": TABLES[m]})
+            (ledger["refreshed"] if ok else ledger["errors"]).append(
+                TABLES[m] if ok else {"object": "DecisionTable", "source": TABLES[m], "error": msg})
+    ledger["created_counts"] = dict(Counter(c["object"] for c in ledger["created"]))
+    stem = f"ledger-{ledger['at'].replace(':', '')}"
+    n = 1
+    while (out / f"{stem}.json").exists():
+        stem, n = f"ledger-{ledger['at'].replace(':', '')}-{n}", n + 1
+    (out / f"{stem}.json").write_text(json.dumps(ledger, indent=1))
+    result = {k: ledger[k] for k in ("action", "at", "target", "errors", "schedules", "refreshed")}
+    result["created"] = ledger["created_counts"]
+    (out / "last_result.json").write_text(json.dumps(result, indent=1))
+    return result
+
+
+def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
+    """Delete tiers on products the tool created, and schedules the tool created once empty."""
+    deleted, errors = defaultdict(int), []
+    tiers = _q(conn, "PriceAdjustmentTier", ["Id", "Product2Id", "PriceAdjustmentScheduleId"])
+    if tiers is not None:
+        prods = {p["Id"] for p in _q(conn, "Product2", ["Id", "ExternalId"]) or []
+                 if (p.get("ExternalId") or "").startswith(MARK)}
+        gone = [t for t in tiers if t.get("Product2Id") in prods]
+        scheds = {s["Id"]: s for s in _q(conn, "PriceAdjustmentSchedule", ["Id", "IsActive", "Description"]) or []}
+        active = sorted({t["PriceAdjustmentScheduleId"] for t in gone
+                         if scheds.get(t.get("PriceAdjustmentScheduleId"), {}).get("IsActive")})
+        if active:  # tier deletes fail on an active schedule
+            conn.update("PriceAdjustmentSchedule", [{"Id": i, "IsActive": False} for i in active])
+        mine = [i for i, s in scheds.items() if (s.get("Description") or "").startswith(MARK)]
+        left = {t.get("PriceAdjustmentScheduleId") for t in tiers if t not in gone}
+        for label, ids in (("PriceAdjustmentTier", [t["Id"] for t in gone]),
+                           ("PriceAdjustmentSchedule", [i for i in mine if i not in left])):
+            for r in conn.delete(ids) if ids else []:
+                if r.get("success"):
+                    deleted[label] += 1
+                else:
+                    errors.append({"object": label, "id": r.get("id"), "error": _errors(r)})
+        if deleted.get("PriceAdjustmentTier"):
+            for t in TABLES.values():
+                ok, msg = conn.invoke_action("refreshDecisionTable", {"DecisionTableApiName": t})
+                if not ok:
+                    errors.append({"object": "DecisionTable", "id": t, "error": msg})
+    result = {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted), "errors": errors}
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "last_result.json").write_text(json.dumps(result, indent=1))
+    return result
+
+
+# ------------------------------------------------------------------ plan files
+def write_plan(ds, run_dir: Path, logo=None) -> dict:
+    tr = translate(ds)
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "plan.json").write_text(json.dumps({"at": _now(), **tr}, indent=1, default=str))
+    tdir = out / "decision_tables"
+    if tdir.exists():
+        for f in tdir.glob("*.csv"):
+            f.unlink()
+    for r in tr["rules"]:
+        if r["table"]:
+            tdir.mkdir(exist_ok=True)
+            with (tdir / f"{r['table']['name']}.csv").open("w", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(r["table"]["columns"])
+                w.writerows(r["table"]["rows"])
+    _workbook(tr, out / "Pricing_Plan.xlsx", logo)
+    return tr["counts"]
+
+
+def _workbook(tr: dict, path: Path, logo=None) -> None:
+    from openpyxl import Workbook
+    from openpyxl.drawing.image import Image as XLImage
+    from openpyxl.styles import Font
+
+    from .report.branding import COMPANY, NAVY, logo_path
+    from .report.xlsx_report import _sheet
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Summary"
+    lp = logo_path(logo, warn=True)
+    if lp:
+        img = XLImage(str(lp))
+        img.height, img.width = 47, 200
+        ws.add_image(img, "B2")
+    ws["B6"] = "CPQ Pricing to Revenue Cloud Pricing"
+    ws["B6"].font = Font(size=18, bold=True, color=NAVY)
+    ws["B7"] = f"{COMPANY}  |  created {_now()}"
+    c = tr["counts"]
+    lines = [("Discount schedules (created as price adjustment tiers)", c["schedules"]),
+             ("Tier records to create", c["tiers"]),
+             *[(f"Price rules: {k.lower()}", v) for k, v in sorted(c["rules"].items())],
+             ("Block prices (manual)", c["block_prices"]),
+             ("", ""),
+             ("The pricing procedure is not edited by the tool:", ""),
+             ("clone the active procedure, add the elements on the Price Rules sheet,", ""),
+             ("simulate, then activate the clone.", "")]
+    for i, (k, v) in enumerate(lines, 9):
+        ws.cell(row=i, column=2, value=k)
+        ws.cell(row=i, column=3, value=v)
+    ws.column_dimensions["B"].width = 60
+    codes = tr["product_codes"]
+    _sheet(wb, "Discount Schedules", ["CPQ schedule", "Revenue Cloud element", "Products", "Lower", "Upper",
+                                      "Tier type", "Value", "Notes"],
+           [(s["name"], f"{ELEMENT[s['method']]} ({s['method']} schedule)",
+             ", ".join(codes.get(p, p) for p in s["products"]), t["LowerBound"], t["UpperBound"], t["TierType"],
+             t["TierValue"], "; ".join(s["notes"])) for s in tr["schedules"] for t in s["tiers"]]
+           + [(x["source"], "-", "", "", "", "", "", x["reason"]) for x in tr["skipped"]],
+           [26, 30, 24, 8, 8, 20, 8, 50])
+    _sheet(wb, "Price Rules", ["CPQ price rule", "CPQ event / order", "Status", "Revenue Cloud element",
+                               "Position", "Applies when", "Design", "Notes"],
+           [(r["rule"], f"{r['event']} {r['order'] or ''}".strip(), r["status"], r["element"], r.get("position", ""),
+             "\n".join(r["when"]), "\n".join(r["design"]), "\n".join(r["notes"])) for r in tr["rules"]],
+           [32, 18, 12, 30, 28, 40, 60, 50])
+    _sheet(wb, "Block Prices", ["Product", "Lower", "Upper", "Price", "Revenue Cloud"],
+           [(b["product"], b["lower"], b["upper"], b["price"], "Rebuild by hand: no block-price element")
+            for b in tr["blocks"]], [20, 8, 8, 10, 50])
+    wb.save(path)

@@ -384,9 +384,13 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
 def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
     """Delete everything the tool created in the target, children first. Read the markers in the org.
     Constraint models the tool created reference these products, so they are removed first."""
-    from . import rules_load
+    from . import pricing_load, rules_load
 
     rules_first = rules_load.rollback(conn, run_dir, target_label)
+    pricing_first = pricing_load.rollback(conn, run_dir, target_label)
+    for k, v in pricing_first["deleted"].items():
+        rules_first["deleted"][k] = rules_first["deleted"].get(k, 0) + v
+    rules_first["errors"] += pricing_first["errors"]
     prods = [p for p in _q(conn, "Product2", ["Id", "ExternalId", "ProductCode"], f"ExternalId LIKE '{MARK}%'")
              if (p.get("ExternalId") or "").startswith(MARK)]
     pid = {p["Id"] for p in prods}

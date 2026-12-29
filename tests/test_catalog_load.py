@@ -139,7 +139,7 @@ def test_migration_steps_page(run_dir, tmp_path):
     assert st["connect"] == steps.DONE and st["catalog"] == steps.NEXT and st["rules"] == steps.LOCKED
     main(["catalog", "apply", "--out", str(runs / "demo"), "--target", f"folder:{t}"])
     st = {x["key"]: x["status"] for x in steps.steps(runs / "demo", r)}
-    assert st["catalog"] == steps.DONE and st["rules"] == steps.NEXT and st["pricing"] == steps.NOT_BUILT
+    assert st["catalog"] == steps.DONE and st["rules"] == steps.NEXT and st["pricing"] == steps.NEXT
     c = webapp.create_app(runs).test_client()
     page = c.get("/run/demo/steps").get_data(as_text=True)
     assert "Migration steps" in page and "Products, selling models" in page and "3 of 7 done" in page
@@ -186,7 +186,14 @@ def test_click_through_steps_in_the_web_app(run_dir, tmp_path):
     j = act("rules_apply", confirm="yes")
     assert j["status"] == "done" and "'Active models': 3" in j["log"][0], j
     assert len(json.loads((runs / "demo" / "practice_org" / "ExpressionSet.json").read_text())) == 3
+    assert act("pricing_plan")["status"] == "done"
+    j = act("pricing_apply", confirm="yes")
+    assert j["status"] == "done" and "'PriceAdjustmentTier': 8" in j["log"][0], j
+    page = c.get("/run/demo/pricing").get_data(as_text=True)
+    assert "Volume Discount" in page and "Regional price uplift" in page
+    assert c.get("/run/demo/download/pricing/Pricing_Plan.xlsx").status_code == 200
     j = act("catalog_rollback", confirm="yes")
     assert j["status"] == "done", j
     assert json.loads((runs / "demo" / "practice_org" / "Product2.json").read_text()) == []
     assert json.loads((runs / "demo" / "practice_org" / "PricebookEntry.json").read_text()) == []
+    assert json.loads((runs / "demo" / "practice_org" / "PriceAdjustmentTier.json").read_text()) == []
