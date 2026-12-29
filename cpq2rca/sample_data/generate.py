@@ -485,9 +485,14 @@ add("SBQQ__Localization__c", Name="fr: proposal", SBQQ__Language__c="fr", SBQQ__
     SBQQ__QuoteTemplate__c=qt, SBQQ__TemplateContent__c=None)
 
 # ---------------------------------------- custom fields (describe) & automation
+PICKLISTS = {"Deployment_Region__c": ["US", "EU", "APAC"]}
+
+
 def _f(name, label, typ="string", formula=False):
-    return {"name": name, "label": label, "type": typ, "custom": True, "formula": formula,
-            "reference_to": []}
+    f = {"name": name, "label": label, "type": typ, "custom": True, "formula": formula, "reference_to": []}
+    if name in PICKLISTS:
+        f["picklist_values"] = PICKLISTS[name]
+    return f
 
 
 SCHEMA = {

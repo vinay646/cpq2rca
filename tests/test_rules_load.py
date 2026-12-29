@@ -40,7 +40,7 @@ def test_translation(work):
     sel = it["Product rule Enterprise includes Premium Support"]
     assert sel["status"] == "Partly" and "can never be chosen" in sel["notes"][0]
     assert it["Product rule Storage options for regulated industries"]["status"] == "Manual"  # filter rule
-    assert "context tag" in it["Product rule Region-specific add-ons"]["notes"][0]
+    assert "has no product" in it["Product rule Region-specific add-ons"]["notes"][0]  # condition now translates
     assert "virtual quote root" in it["Product rule Partner discount cap"]["notes"][0]
     assert tr["counts"] == {"Translated": 7, "Partly": 1, "Manual": 5}
     ent = next(m for m in tr["models"] if m["bundle"] == "BND-ENT")
@@ -112,3 +112,105 @@ def test_rules_page_and_steps(work, tmp_path):
     c = webapp.create_app(runs).test_client()
     page = c.get("/run/demo/rules").get_data(as_text=True)
     assert "constraint models" in page and "sup_prem[SUPPREM]" in page and "virtual quote root" in page
+
+
+def add_attribute_rules(work):
+    """Like the live org: rules on configuration attributes (a checkbox and a picklist) of a bundle."""
+    ext = work / "extract"
+
+    def put(obj, recs):
+        f = ext / f"{obj}.json"
+        f.write_text(json.dumps(json.loads(f.read_text()) + recs))
+
+    schema = json.loads((ext / "_schema.json").read_text())
+    schema["SBQQ__QuoteLine__c"].append({"name": "Data_Migration_Required__c", "label": "Data Migration Required",
+                                         "type": "boolean", "custom": True, "formula": False, "reference_to": []})
+    (ext / "_schema.json").write_text(json.dumps(schema))
+    ent = "01t5g0000000002AAA"
+    put("SBQQ__ConfigurationAttribute__c", [{"Id": "a19X1", "Name": "Data Migration Required", "SBQQ__Product__c": ent,
+                                              "SBQQ__TargetField__c": "Data_Migration_Required__c"}])
+    put("SBQQ__ProductRule__c", [
+        {"Id": "a21X1", "Name": "Migration needs premium support", "SBQQ__Active__c": True, "SBQQ__Type__c": "Selection",
+         "SBQQ__Scope__c": "Product", "SBQQ__ConditionsMet__c": "All"},
+        {"Id": "a21X2", "Name": "No APAC with migration", "SBQQ__Active__c": True, "SBQQ__Type__c": "Validation",
+         "SBQQ__Scope__c": "Product", "SBQQ__ConditionsMet__c": "All",
+         "SBQQ__ErrorMessage__c": "Data migration is not offered in APAC."}])
+    put("SBQQ__ErrorCondition__c", [
+        {"Id": "a1YX1", "SBQQ__Rule__c": "a21X1", "SBQQ__Index__c": 1, "SBQQ__TestedObject__c": "Configuration Attributes",
+         "SBQQ__TestedAttribute__c": "a19X1", "SBQQ__Operator__c": "equals", "SBQQ__FilterType__c": "Value",
+         "SBQQ__FilterValue__c": "true"},
+        {"Id": "a1YX2", "SBQQ__Rule__c": "a21X2", "SBQQ__Index__c": 1, "SBQQ__TestedObject__c": "Configuration Attributes",
+         "SBQQ__TestedField__c": "Data_Migration_Required__c", "SBQQ__Operator__c": "equals",
+         "SBQQ__FilterType__c": "Value", "SBQQ__FilterValue__c": "true"},
+        {"Id": "a1YX3", "SBQQ__Rule__c": "a21X2", "SBQQ__Index__c": 2, "SBQQ__TestedObject__c": "Configuration Attributes",
+         "SBQQ__TestedField__c": "Deployment_Region__c", "SBQQ__Operator__c": "equals",
+         "SBQQ__FilterType__c": "Value", "SBQQ__FilterValue__c": "APAC"}])
+    put("SBQQ__ProductAction__c", [{"Id": "a1ZX1", "SBQQ__Rule__c": "a21X1", "SBQQ__Type__c": "Add",
+                                    "SBQQ__Product__c": "01t5g0000000012AAA"}])
+    put("SBQQ__ConfigurationRule__c", [
+        {"Id": "a23X1", "SBQQ__Product__c": ent, "SBQQ__ProductRule__c": "a21X1", "SBQQ__Active__c": True},
+        {"Id": "a23X2", "SBQQ__Product__c": ent, "SBQQ__ProductRule__c": "a21X2", "SBQQ__Active__c": True}])
+
+
+def test_attribute_rules_translate(work):
+    add_attribute_rules(work)
+    tr = rules_load.translate(Dataset(work))
+    it = by_source(tr)
+    assert it["Product rule Migration needs premium support"]["cml"] == [
+        'require(Data_Migration_Required == true, sup_prem[SUPPREM] == 1, "Migration needs premium support");']
+    assert it["Product rule No APAC with migration"]["cml"] == [
+        'constraint(!((Data_Migration_Required == true) && (Deployment_Region == "APAC")), '
+        '"Data migration is not offered in APAC.");']
+    ent = next(m for m in tr["models"] if m["bundle"] == "BND-ENT")["cml"]
+    assert "boolean Data_Migration_Required;" in ent and 'string Deployment_Region = ["US", "EU", "APAC"];' in ent
+
+
+def test_attributes_created_and_rolled_back(work):
+    add_attribute_rules(work)
+    org = practice_org.create(work)
+    r = catalog_load.apply(FolderConnector(org), Dataset(work), work)
+    assert r["errors"] == [] and r["created"]["AttributeDefinition"] == 2 and r["created"]["AttributePicklistValue"] == 3
+    load = lambda o: json.loads((org / f"{o}.json").read_text())  # noqa: E731
+    cls = load("ProductClassification")
+    assert len(cls) == 1 and cls[0]["Status"] == "Active" and cls[0]["Code"].startswith("CPQ2RCA_")
+    assert all(p["Status"] == "Active" for p in load("AttributePicklist"))
+    ent = next(p for p in load("Product2") if p["ProductCode"] == "BND-ENT")
+    assert ent["BasedOnId"] == cls[0]["Id"]
+    assert {d["DeveloperName"] for d in load("AttributeDefinition")} == {"Deployment_Region", "Data_Migration_Required"}
+    assert len(load("ProductClassificationAttr")) == 2
+    rr = rules_load.apply(FolderConnector(org), Dataset(work), work)
+    assert rr["errors"] == []
+    rb = catalog_load.rollback(FolderConnector(org), work)
+    assert rb["errors"] == []
+    for o in ("Product2", "ProductClassification", "ProductClassificationAttr", "AttributeDefinition",
+              "AttributePicklist", "AttributePicklistValue", "ExpressionSet"):
+        assert load(o) == [], o
+
+
+def test_existing_attribute_is_reused_not_deleted(work):
+    add_attribute_rules(work)
+    org = practice_org.create(work)
+    (org / "AttributeDefinition.json").write_text(json.dumps([{
+        "Id": "0tjTHEIRS", "Name": "Deployment_Region", "DeveloperName": "Deployment_Region", "Label": "Region",
+        "DataType": "Picklist", "IsActive": True, "Code": "REGION", "PicklistId": ""}]))
+    r = catalog_load.apply(FolderConnector(org), Dataset(work), work)
+    assert r["created"]["AttributeDefinition"] == 1 and "AttributePicklist" not in r["created"]
+    pca = json.loads((org / "ProductClassificationAttr.json").read_text())
+    assert "0tjTHEIRS" in {x["AttributeDefinitionId"] for x in pca}
+    catalog_load.rollback(FolderConnector(org), work)
+    assert [d["Id"] for d in json.loads((org / "AttributeDefinition.json").read_text())] == ["0tjTHEIRS"]
+
+
+def test_attribute_failure_does_not_block_products(work):
+    add_attribute_rules(work)
+    org = practice_org.create(work)
+
+    class NoClasses(FolderConnector):
+        def create(self, sobject, records):
+            if sobject == "ProductClassification":
+                return [{"success": False, "errors": [{"statusCode": "X", "message": "no"}]} for _ in records]
+            return super().create(sobject, records)
+
+    r = catalog_load.apply(NoClasses(org), Dataset(work), work)
+    codes = {p["ProductCode"] for p in json.loads((org / "Product2.json").read_text())}
+    assert "BND-ENT" in codes and any("without its attributes" in e["error"] for e in r["errors"])

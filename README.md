@@ -251,7 +251,11 @@ cpq2rca catalog apply    --out runs/<run> --target sf:<rca-org-alias>   # create
 cpq2rca catalog rollback --out runs/<run> --target sf:<rca-org-alias>   # deletes what the tool created
 ```
 
-Creates, in order: Product Selling Models the target lacks, products (CPQ bundles as Type Bundle,
+Creates, in order: Product Selling Models the target lacks, product attributes for the bundles' CPQ
+configuration attributes (picklist with its values, attribute definition named after the field without
+`__c`, one product classification per bundle with its classification attributes; an attribute definition
+with the same developer name already in the org is reused, never changed), products (CPQ bundles as Type Bundle,
+based on their classification,
 configurable), the selling-model option, a standard price book entry at the CPQ list price, and for bundles
 one component group per CPQ feature and one related component per CPQ option. Products whose code already
 exists in the target are left untouched (and reused as bundle components). Every created product carries
@@ -272,8 +276,8 @@ cpq2rca rules rollback --out runs/<run> --target sf:<rca-org-alias>   # deactiva
 One constraint model per CPQ bundle (load the catalog first: the model's product and component
 associations point at the records the catalog load created). Option constraints (exclusion, dependency),
 validation rules, alert rules and selection rules (add, remove) on bundle components are translated to CML;
-conditions on component product codes, component quantities and summary variables that sum component
-quantity are supported. Filter rules, quote-scope rules, conditions on quote / quote line / configuration
+conditions on component product codes, component quantities, summary variables that sum component
+quantity and configuration attributes (read as the product attribute's CML variable) are supported. Filter rules, quote-scope rules, conditions on quote / quote line / configuration
 attribute fields and show / hide / enable / disable actions are listed for manual rebuild with the reason.
 Output: `rules/Product_Rules_Plan.xlsx`, one `.cml` file per model, and the web **Product rules** page.
 Creating follows the Salesforce Labs recipe (ExpressionSet with UsageType Constraint, context definition,

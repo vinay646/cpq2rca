@@ -34,8 +34,16 @@ from .connectors.base import ObjectNotFound
 from .rca_fields import product_selling_model
 
 MARK = "cpq2rca:"
-STEPS = ("ProductSellingModel", "Product2", "ProductSellingModelOption", "PricebookEntry",
+ACODE = "CPQ2RCA_"  # attribute records: Code (Name for picklists) starts with this
+# records created as Draft and activated once their children exist (Help: picklists, classifications)
+ACTIVATE_AFTER = {"AttributePicklistValue": "AttributePicklist", "ProductClassificationAttr": "ProductClassification"}
+STEPS = ("ProductSellingModel", "AttributePicklist", "AttributePicklistValue", "AttributeDefinition",
+         "ProductClassification", "ProductClassificationAttr", "Product2", "ProductSellingModelOption", "PricebookEntry",
          "ProductComponentGroup", "ProductRelatedComponent")
+
+
+def _ident(s) -> str:
+    return "_".join(w.upper() for w in __import__("re").findall(r"[A-Za-z0-9]+", str(s or ""))) or "X"
 
 
 def _norm(s) -> str:
@@ -70,6 +78,7 @@ def read_target(conn) -> dict:
         "books": _q(conn, "Pricebook2", ["Id", "Name", "IsStandard", "IsActive"]),
         "rel_types": _q(conn, "ProductRelationshipType", ["Id", "Name", "MainProductRoleCat",
                                                           "AssociatedProductRoleCat"]),
+        "attr_defs": _q(conn, "AttributeDefinition", ["Id", "DeveloperName", "Code", "DataType"]),
     }
     t["fields"] = {o: _fields(conn, o) for o in STEPS}
     return t
@@ -125,10 +134,59 @@ def plan(ds, target: dict) -> dict:
                                             "source": f"selling model {m['name']}"})
         psm_ref[key] = f"@ProductSellingModel:{key}"
 
-    # 2. products
     options = ds.get("SBQQ__ProductOption__c")
     features = ds.get("SBQQ__ProductFeature__c")
     bundles = {o.get("SBQQ__ConfiguredSKU__c") for o in options}
+
+    # 2. configuration attributes of new bundles -> product attributes and a classification per bundle
+    from . import attributes
+
+    ap = attributes.plan(ds)
+    defs = {_norm(d.get("DeveloperName")): d for d in target.get("attr_defs") or []}
+    class_ref = {}
+    attr_rows = []
+    for p in products:
+        attrs = ap["by_bundle"].get(p["Id"]) or []
+        code = p.get("ProductCode")
+        if not attrs or p["Id"] in ours or (code and _norm(code) in by_code):
+            continue
+        tag = _ident(code or p["Id"])
+        cls = f"@ProductClassification:{p['Id']}"
+        recs["ProductClassification"].append({"ref": cls, "source": f"Bundle {code}", "record": {
+            "Name": f"{p.get('Name')} attributes"[:80], "Code": f"{ACODE}{tag}", "Status": "Draft"}})
+        class_ref[p["Id"]] = cls
+        for i, a in enumerate(attrs, 1):
+            existing = defs.get(_norm(a["dev"]))
+            if existing:
+                dref = existing["Id"]
+                note = "existing attribute in Revenue Cloud reused"
+            else:
+                dref = f"@AttributeDefinition:{p['Id']}:{a['dev']}"
+                rec = {"Name": a["dev"], "DeveloperName": a["dev"], "Label": a["label"], "DataType": a["type"],
+                       "IsActive": True, "Code": f"{ACODE}{tag}_{a['dev']}"[:80]}
+                if a["type"] == "Picklist":
+                    pl = f"@AttributePicklist:{p['Id']}:{a['dev']}"
+                    recs["AttributePicklist"].append({"ref": pl, "source": a["source"], "record": {
+                        "Name": f"CPQ2RCA {a['label']}"[:80], "Code": f"{ACODE}{tag}_{a['dev']}_PL"[:80],
+                        "DataType": "Text", "Status": "Draft"}})
+                    for j, v in enumerate(a["values"], 1):
+                        recs["AttributePicklistValue"].append({
+                            "ref": f"@AttributePicklistValue:{p['Id']}:{a['dev']}:{j}", "source": a["source"],
+                            "record": {"PicklistId": pl, "Name": str(v)[:80], "Value": str(v), "DisplayValue": str(v),
+                                       "Code": f"{ACODE}{tag}_{a['dev']}_{j}"[:80], "Sequence": j, "Status": "Active"}})
+                    rec["PicklistId"] = pl
+                recs["AttributeDefinition"].append({"ref": dref, "source": a["source"], "record": rec})
+                note = "; ".join(a["notes"])
+            recs["ProductClassificationAttr"].append({"ref": f"@ProductClassificationAttr:{p['Id']}:{a['dev']}",
+                                                      "source": a["source"], "record": {
+                "Name": a["label"][:80], "ProductClassificationId": cls, "AttributeDefinitionId": dref,
+                "Status": "Active", "IsRequired": a["required"], "Sequence": i}})
+            attr_rows.append({"bundle": code, "attribute": a["dev"], "type": a["type"], "values": len(a["values"]),
+                              "note": note})
+    for s in ap["skipped"]:
+        notes.append(f"{s['source']}: not created ({s['reason']})")
+
+    # 3. products
     prod_ref = {}
     for p in products:
         code = p.get("ProductCode")
@@ -144,6 +202,8 @@ def plan(ds, target: dict) -> dict:
                    "Description": p.get("Description"), "IsActive": True, "ExternalId": f"{MARK}{p['Id']}"}
             if p["Id"] in bundles:
                 rec.update(Type="Bundle", ConfigureDuringSale="Allowed")
+            if p["Id"] in class_ref:
+                rec["BasedOnId"] = class_ref[p["Id"]]
             m = product_selling_model(p)
             if m["selling_model_type"] != "OneTime":
                 rec["IsAssetizable"] = True
@@ -242,7 +302,7 @@ def plan(ds, target: dict) -> dict:
              len(ds.get("SBQQ__OptionConstraint__c")), "price_rules": len(ds.get("SBQQ__PriceRule__c")),
              "discount_schedules": len(ds.get("SBQQ__DiscountSchedule__c")),
              "block_prices": len(ds.get("SBQQ__BlockPrice__c"))}
-    return {"records": recs, "products": rows, "notes": notes, "not_yet": rules,
+    return {"records": recs, "products": rows, "notes": notes, "not_yet": rules, "attributes": attr_rows,
             "counts": {s: len(v) for s, v in recs.items()}}
 
 
@@ -268,6 +328,10 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
             for k, v in it["record"].items():
                 if isinstance(v, str) and v.startswith("@"):
                     v = ids.get(v)
+                    if v is None and k == "BasedOnId":  # attributes failed: still create the product
+                        ledger["errors"].append({"object": step, "source": it["source"],
+                                                 "error": "Created without its attributes (classification failed)"})
+                        continue
                     if v is None:
                         skipped.append(it)
                         break
@@ -287,6 +351,15 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
             else:
                 msg = "; ".join(f"{e.get('statusCode', '')}: {e.get('message', '')}" for e in r.get("errors") or [])
                 ledger["errors"].append({"object": step, "source": it["source"], "error": msg})
+        if step in ACTIVATE_AFTER:
+            parent = ACTIVATE_AFTER[step]
+            made = [c["id"] for c in ledger["created"] if c["object"] == parent]
+            if made and "Status" in target["fields"].get(parent, set()):
+                for c, r in zip(made, conn.update(parent, [{"Id": i, "Status": "Active"} for i in made])):
+                    if not r.get("success"):
+                        msg = "; ".join(f"{e.get('statusCode', '')}: {e.get('message', '')}"
+                                        for e in r.get("errors") or [])
+                        ledger["errors"].append({"object": parent, "source": f"activate {c}", "error": msg})
         if step == "Product2" and not any(c["object"] == "Product2" for c in ledger["created"]):
             stopped = "No product could be created: stopped"
             break
@@ -333,6 +406,19 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
     plan_del.append(("PricebookEntry", [e["Id"] for e in entries if books.get(e.get("Pricebook2Id"), {}).get("IsStandard")]))
     plan_del.append(("ProductSellingModelOption", children("ProductSellingModelOption", "Product2Id")))
     plan_del.append(("Product2", sorted(pid)))
+    # attribute records the tool created (found by their code / name marker)
+    classes = [c for c in _q(conn, "ProductClassification", ["Id", "Code"]) if (c.get("Code") or "").startswith(ACODE)]
+    cids = {c["Id"] for c in classes}
+    plan_del.append(("ProductClassificationAttr", [r["Id"] for r in _q(conn, "ProductClassificationAttr",
+                                                                         ["Id", "ProductClassificationId"])
+                                                   if r.get("ProductClassificationId") in cids]))
+    plan_del.append(("ProductClassification", sorted(cids)))
+    plan_del.append(("AttributeDefinition", [r["Id"] for r in _q(conn, "AttributeDefinition", ["Id", "Code"])
+                                             if (r.get("Code") or "").startswith(ACODE)]))
+    plan_del.append(("AttributePicklistValue", [r["Id"] for r in _q(conn, "AttributePicklistValue", ["Id", "Code"])
+                                                if (r.get("Code") or "").startswith(ACODE)]))
+    plan_del.append(("AttributePicklist", [r["Id"] for r in _q(conn, "AttributePicklist", ["Id", "Name", "Code"])
+                                           if (r.get("Code") or r.get("Name") or "").startswith(("CPQ2RCA", ACODE))]))
 
     # selling models created by earlier loads (ledgers in this run folder), once nothing uses them
     made = set()
@@ -348,6 +434,9 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
     for label, ids in plan_del:
         if not ids:
             continue
+        if label in ("ProductClassification", "AttributePicklist"):  # active ones may refuse deletion
+            conn.update(label, [{"Id": i, "Status": "Inactive" if label == "ProductClassification" else "Draft"}
+                                for i in ids])
         for r in conn.delete(ids):
             if r.get("success"):
                 deleted[label.split(" ")[0]] += 1
@@ -413,6 +502,9 @@ def _workbook(p: dict, path: Path, logo=None) -> None:
         r += 1
     ws.column_dimensions["B"].width = 48
     ws.column_dimensions["C"].width = 14
+    _sheet(wb, "Attributes", ["Bundle", "Attribute (CML name)", "Type", "Picklist values", "Note"],
+           [(x["bundle"], x["attribute"], x["type"], x["values"], x["note"]) for x in p.get("attributes", [])],
+           [16, 30, 12, 14, 50])
     _sheet(wb, "Products", ["Product code", "Product", "Action", "Detail"],
            [(x["code"], x["name"], x["action"], x["detail"]) for x in p["products"]], [18, 40, 18, 60])
     for step, items in p["records"].items():
