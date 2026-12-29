@@ -198,6 +198,8 @@ def main(argv=None):
             for line in r.get("detail") or []:
                 print(f"  step detail: {line}")
             print(f"  variables: {r.get('variables')}")
+            for line in r.get("lookups") or []:
+                print(f"  lookup: {line}")
             for node, attrs in ((r.get("context") or {}).get("nodes") or {}).items():
                 print(f"  context node {node}: {len(attrs)} tags: {', '.join(attrs)[:1500]}")
             if r.get("context"):
