@@ -37,9 +37,11 @@ MARK = "cpq2rca:"
 ACODE = "CPQ2RCA_"  # attribute records: Code (Name for picklists) starts with this
 # records created as Draft and activated once their children exist (Help: picklists, classifications)
 ACTIVATE_AFTER = {"AttributePicklistValue": "AttributePicklist", "ProductClassificationAttr": "ProductClassification"}
-STEPS = ("ProductSellingModel", "AttributePicklist", "AttributePicklistValue", "AttributeDefinition",
+CATALOG_NAME = "CPQ Migrated Products"
+PBE_TABLE = "Price_Book_Entry_Decision_Table_v2"  # new products fail in the configurator until it is refreshed
+STEPS = ("ProductSellingModel", "ProductCatalog", "ProductCategory", "AttributePicklist", "AttributePicklistValue", "AttributeDefinition",
          "ProductClassification", "ProductClassificationAttr", "Product2", "ProductSellingModelOption", "PricebookEntry",
-         "ProductComponentGroup", "ProductRelatedComponent")
+         "ProductComponentGroup", "ProductRelatedComponent", "ProductCategoryProduct")
 
 
 def _ident(s) -> str:
@@ -288,6 +290,25 @@ def plan(ds, target: dict) -> dict:
             recs["ProductRelatedComponent"].append({"ref": f"@ProductRelatedComponent:{o['Id']}", "record": c,
                                                     "source": f"Option {o.get('Name')}"})
 
+    # 6. catalog and categories: a product with no category link is hidden from product search, Quick Add and
+    # Browse Catalogs [Salesforce Labs, product-catalog-modeling/discovery-and-clone.md, measured on 264].
+    # One catalog for the migrated products, one category per CPQ product family.
+    new_products = [p for p in products if prod_ref.get(p["Id"], "").startswith("@")]
+    if new_products:
+        recs["ProductCatalog"].append({"ref": "@ProductCatalog:main", "source": "Catalog", "record": {
+            "Name": CATALOG_NAME, "Code": f"{ACODE}CATALOG",
+            "Description": "Products migrated from Salesforce CPQ by cpq2rca"}})
+        fams = sorted({p.get("Family") or "Other products" for p in new_products})
+        for i, fam in enumerate(fams, 1):
+            recs["ProductCategory"].append({"ref": f"@ProductCategory:{fam}", "source": f"Category {fam}", "record": {
+                "Name": fam[:80], "Code": f"{ACODE}CAT_{_ident(fam)}"[:80], "CatalogId": "@ProductCatalog:main",
+                "SortOrder": i, "IsNavigational": True}})
+        for p in new_products:
+            recs["ProductCategoryProduct"].append({
+                "ref": f"@ProductCategoryProduct:{p['Id']}", "source": f"Product {p.get('ProductCode') or p.get('Name')}",
+                "record": {"ProductCategoryId": f"@ProductCategory:{p.get('Family') or 'Other products'}",
+                           "ProductId": f"@Product2:{p['Id']}", "IsPrimaryCategory": True}})
+
     # drop fields the target org does not have
     for step, items in recs.items():
         have = target["fields"].get(step) or set()
@@ -367,6 +388,12 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
         if step == "Product2" and not any(c["object"] == "Product2" for c in ledger["created"]):
             stopped = "No product could be created: stopped"
             break
+    if any(c["object"] == "PricebookEntry" for c in ledger["created"]) and hasattr(conn, "invoke_action"):
+        ok, msg = conn.invoke_action("refreshDecisionTable", {"DecisionTableApiName": PBE_TABLE})
+        ledger["refreshed"] = [PBE_TABLE] if ok else []
+        if not ok:
+            ledger["errors"].append({"object": "DecisionTable", "source": PBE_TABLE,
+                                     "error": f"refresh failed (refresh it in Setup > Decision Tables): {msg}"})
     ledger["finished_at"] = _now()
     ledger["stopped"] = stopped
     out = run_dir / "catalog"
@@ -379,7 +406,8 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
     for c in ledger["created"]:
         by[c["object"]] += 1
     result = {"action": "apply", "at": ledger["started_at"], "target": target_label, "plan": _plan_summary(p),
-              "created": dict(by), "errors": ledger["errors"], "stopped": stopped}
+              "created": dict(by), "errors": ledger["errors"], "stopped": stopped,
+              "refreshed": ledger.get("refreshed", [])}
     (out / "last_result.json").write_text(json.dumps(result, indent=1))
     return result
 
@@ -403,6 +431,7 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
     def children(obj, field):
         return [r["Id"] for r in _q(conn, obj, ["Id", field]) if r.get(field) in pid] if pid else []
 
+    plan_del.append(("ProductCategoryProduct", children("ProductCategoryProduct", "ProductId")))
     plan_del.append(("ProductRelatedComponent",
                      sorted(set(children("ProductRelatedComponent", "ParentProductId")
                                 + children("ProductRelatedComponent", "ChildProductId")))))
@@ -414,6 +443,10 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
     plan_del.append(("PricebookEntry", [e["Id"] for e in entries if books.get(e.get("Pricebook2Id"), {}).get("IsStandard")]))
     plan_del.append(("ProductSellingModelOption", children("ProductSellingModelOption", "Product2Id")))
     plan_del.append(("Product2", sorted(pid)))
+    cats = [c for c in _q(conn, "ProductCategory", ["Id", "Code", "CatalogId"]) if (c.get("Code") or "").startswith(ACODE)]
+    plan_del.append(("ProductCategory", [c["Id"] for c in cats]))
+    plan_del.append(("ProductCatalog", [c["Id"] for c in _q(conn, "ProductCatalog", ["Id", "Code"])
+                                        if (c.get("Code") or "").startswith(ACODE)]))
     # attribute records the tool created (found by their code / name marker)
     classes = [c for c in _q(conn, "ProductClassification", ["Id", "Code"]) if (c.get("Code") or "").startswith(ACODE)]
     cids = {c["Id"] for c in classes}
@@ -432,7 +465,7 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
     made = set()
     for f in (run_dir / "catalog").glob("ledger-*.json") if (run_dir / "catalog").exists() else []:
         made |= {c["id"] for c in json.loads(f.read_text())["created"] if c["object"] == "ProductSellingModel"}
-    gone_options = set(plan_del[4][1])
+    gone_options = set(dict(plan_del)["ProductSellingModelOption"])
     used = {o.get("ProductSellingModelId") for o in _q(conn, "ProductSellingModelOption",
                                                        ["Id", "ProductSellingModelId"]) if o["Id"] not in gone_options}
     existing_psm = {p["Id"] for p in _q(conn, "ProductSellingModel", ["Id"])}

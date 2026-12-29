@@ -6,7 +6,7 @@ import shutil
 import pytest
 from openpyxl import load_workbook
 
-from cpq2rca import catalog_load
+from cpq2rca import catalog_load, practice_org
 from cpq2rca.cli import SAMPLE, main
 from cpq2rca.connectors.mock import FolderConnector
 from cpq2rca.extract import extract
@@ -197,3 +197,30 @@ def test_click_through_steps_in_the_web_app(run_dir, tmp_path):
     assert json.loads((runs / "demo" / "practice_org" / "Product2.json").read_text()) == []
     assert json.loads((runs / "demo" / "practice_org" / "PricebookEntry.json").read_text()) == []
     assert json.loads((runs / "demo" / "practice_org" / "PriceAdjustmentTier.json").read_text()) == []
+
+
+def test_products_get_a_catalog_and_category(run_dir, tmp_path):
+    """Without a category link a product is hidden from product search, Quick Add and Browse Catalogs."""
+    import shutil as sh
+
+    work = tmp_path / "w"
+    sh.copytree(run_dir, work)
+    sh.rmtree(work / "catalog", ignore_errors=True)
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    r = catalog_load.apply(conn, Dataset(work), work)
+    assert r["errors"] == [] and r["refreshed"] == ["Price_Book_Entry_Decision_Table_v2"]
+    load = lambda o: json.loads((org / f"{o}.json").read_text())  # noqa: E731
+    cats = load("ProductCatalog")
+    assert [c["Name"] for c in cats] == ["CPQ Migrated Products"]
+    fams = {c["Id"]: c["Name"] for c in load("ProductCategory")}
+    assert all(c["CatalogId"] == cats[0]["Id"] for c in load("ProductCategory"))
+    prods = load("Product2")
+    links = {x["ProductId"]: fams[x["ProductCategoryId"]] for x in load("ProductCategoryProduct")}
+    assert set(links) == {p["Id"] for p in prods}  # every new product is in a category
+    assert all(links[p["Id"]] == (p.get("Family") or "Other products") for p in prods)
+    assert any(a["DecisionTableApiName"] == "Price_Book_Entry_Decision_Table_v2" for a in load("_actions"))
+    rb = catalog_load.rollback(conn, work)
+    assert rb["errors"] == []
+    for o in ("ProductCatalog", "ProductCategory", "ProductCategoryProduct", "Product2"):
+        assert load(o) == [], o

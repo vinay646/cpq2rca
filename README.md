@@ -251,7 +251,10 @@ cpq2rca catalog apply    --out runs/<run> --target sf:<rca-org-alias>   # create
 cpq2rca catalog rollback --out runs/<run> --target sf:<rca-org-alias>   # deletes what the tool created
 ```
 
-Creates, in order: Product Selling Models the target lacks, product attributes for the bundles' CPQ
+After the load the price book decision table (`Price_Book_Entry_Decision_Table_v2`) is refreshed, as new products
+fail in the configurator until it is. Creates, in order: Product Selling Models the target lacks, a product catalog *CPQ Migrated Products* with one
+category per CPQ product family (every new product is linked to its category: a product without a category does
+not appear in product search, Quick Add or Browse Catalogs), product attributes for the bundles' CPQ
 configuration attributes (picklist with its values, attribute definition named after the field without
 `__c`, one product classification per bundle with its classification attributes; an attribute definition
 with the same developer name already in the org is reused, never changed), products (CPQ bundles as Type Bundle,
