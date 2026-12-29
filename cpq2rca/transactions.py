@@ -220,6 +220,7 @@ def readiness(ds) -> dict | None:
         return None
     today = as_of_date(ds.manifest)
     products = {p["Id"]: p for p in ds.get("Product2")}
+    sub_fields = set((ds.manifest.get("transaction_detail") or {}).get("SBQQ__Subscription__c", {}).get("fields") or [])
     accounts = {a["Id"]: a.get("Name") or a["Id"] for a in data.get("Account", [])}
     opps = {o["Id"]: o for o in data.get("Opportunity", [])}
 
@@ -307,7 +308,7 @@ def readiness(ds) -> dict | None:
                 flags["product_missing"] += 1
             elif p.get("IsActive") is False:
                 flags["product_inactive"] += 1
-            if s.get("SBQQ__NetPrice__c") is None:
+            if s.get("SBQQ__NetPrice__c") is None and "SBQQ__NetPrice__c" in sub_fields:
                 flags["no_price"] += 1
             if s.get("SBQQ__SegmentKey__c") or s.get("SBQQ__SegmentIndex__c"):
                 flags["mdq"] += 1
@@ -432,6 +433,9 @@ def recommend(s: dict) -> dict:
     share = hard / n
     why = [(f"{n:,} active contract(s); {hard:,} ({share:.0%}) need review or a data fix; "
             f"{soon:,} end within {RENEWAL_WINDOW_DAYS} days.")]
+    blocked = dec["Fix data first"]
+    if blocked:
+        why.append(f"Fix the data behind the {blocked:,} blocked contract(s) first: they cannot be migrated as they are.")
     if n > 5000 or (share > 0.3 and hard >= 50):  # a handful of review cases can be done by hand
         why.append("A large or complex book is safer to move contract by contract at renewal than in one weekend.")
         return {"option": "A", "title": "Migrate at renewal", "why": why}

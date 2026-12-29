@@ -129,6 +129,7 @@ def main(argv=None):
             print(f"Cut-over readiness: {ts['contracts']} active contracts {ts['by_decision']} | "
                   f"{ts['quotes_to_recreate']} open quotes to close or recreate | "
                   f"recommended option {t['recommendation']['option']}")
+            print(f"  contracts per reason: {ts['contract_flags']}")
     files = pipeline.build_documents(args.out, logo=getattr(args, "logo", None))
     for f in files:
         print(f"Wrote {f}")
