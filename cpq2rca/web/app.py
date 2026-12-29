@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 JOBS: dict[str, dict] = {}
 JOB_FILE = "job.json"
 OWNER_FILE = "owner.json"
-INTERNAL_FILES = {JOB_FILE, OWNER_FILE}
+INTERNAL_FILES = {"step_job.json", "target.json", JOB_FILE, OWNER_FILE}
 _LOCK = threading.Lock()
 _NAME_RE = re.compile(r"[\w-][\w.-]{0,63}")  # no leading dot: blocks "." / ".." / hidden folders
 
@@ -381,6 +381,143 @@ def create_app(runs_dir="runs", password: str | None = None,
                                load=load_files, recon=recon, tc=target_check,
                                decision=decision, DECISION_TEXT=DECISION_TEXT, QUOTE_TEXT=QUOTE_TEXT)
 
+    @app.route("/run/<name>/steps")
+    def steps_page(name):
+        from .. import steps as steps_mod
+
+        r = load(name)
+        st = steps_mod.steps(run_path(name), r)
+        done = sum(1 for x in st if x["status"] == steps_mod.DONE)
+        return render_template("steps.html", name=name, r=r, s=r["summary"], steps=st, done=done,
+                               target=read_target(name), action=read_action(name), ACTIONS=STEP_ACTIONS)
+
+    # ------------------------------------------------- step actions against the Revenue Cloud org
+    STEP_ACTIONS = {"resolve": "Check the Revenue Cloud org", "catalog_plan": "Plan the catalog load",
+                    "catalog_apply": "Create the catalog in Revenue Cloud",
+                    "catalog_rollback": "Roll back the catalog", "reconcile": "Reconcile"}
+    WRITES = {"catalog_apply", "catalog_rollback"}
+
+    def read_target(name: str) -> dict | None:
+        f = run_path(name) / "target.json"
+        try:
+            return json.loads(f.read_text()) if f.exists() else None
+        except ValueError:
+            return None
+
+    def read_action(name: str) -> dict | None:
+        j = JOBS.get(f"{name}:step")
+        if j:
+            return j
+        f = run_path(name) / "step_job.json"
+        try:
+            return json.loads(f.read_text()) if f.exists() else None
+        except ValueError:
+            return None
+
+    @app.post("/run/<name>/target")
+    def set_target(name):
+        base = run_path(name)
+        kind = request.form.get("kind", "")
+        me = viewer()
+        if kind == "practice":
+            from .. import practice_org
+            practice_org.create(base)
+            t = {"kind": "practice", "label": "Practice Revenue Cloud org (offline, inside this run)"}
+        elif kind == "org" and me:
+            t = {"kind": "org", "label": f"My connected org ({me.get('instance_url', '')})"}
+        elif kind == "sf" and is_admin() and re.fullmatch(r"[A-Za-z0-9_.@-]{1,80}", request.form.get("alias", "")):
+            t = {"kind": "sf", "alias": request.form["alias"], "label": f"Salesforce CLI alias {request.form['alias']}"}
+        else:
+            abort(400)
+        (base / "target.json").write_text(json.dumps(t, indent=1))
+        flash(f"Revenue Cloud org set: {t['label']}")
+        return redirect(url_for("steps_page", name=name))
+
+    def target_connector(name: str, t: dict, me):
+        from ..cli import make_connector
+        if t["kind"] == "practice":
+            return make_connector(f"folder:{run_path(name) / 'practice_org'}")
+        if t["kind"] == "org":
+            if not me:
+                raise RuntimeError("Connect your Salesforce org again (the login has expired)")
+            from ..connectors.salesforce import SalesforceConnector
+            return SalesforceConnector(me["instance_url"], me["access_token"],
+                                       token_refresher=lambda: oauth.refresh(cfg, me))
+        if t["kind"] == "sf" and is_admin():
+            return make_connector(f"sf:{t['alias']}")
+        raise RuntimeError("Choose the Revenue Cloud org first")
+
+    @app.post("/run/<name>/action/<action>")
+    def step_action(name, action):
+        base = run_path(name)
+        if action not in STEP_ACTIONS:
+            abort(404)
+        t = read_target(name)
+        if not t:
+            flash("Choose the Revenue Cloud org first.")
+            return redirect(url_for("steps_page", name=name))
+        if action in WRITES and request.form.get("confirm") != "yes":
+            flash("Tick the confirmation box to change the Revenue Cloud org.")
+            return redirect(url_for("steps_page", name=name))
+        running = read_action(name)
+        if running and running.get("status") == "running":
+            flash("Another step is still running.")
+            return redirect(url_for("steps_page", name=name))
+        me = viewer()
+        key = f"{name}:step"
+        JOBS[key] = {"status": "running", "action": action, "label": STEP_ACTIONS[action], "target": t["label"],
+                     "log": [], "started": datetime.now().isoformat(timespec="seconds")}
+
+        def save():
+            (base / "step_job.json").write_text(json.dumps(JOBS[key], indent=1, default=str))
+
+        save()
+
+        def work():
+            import contextlib
+            import io
+
+            from .. import catalog_load, reconcile, target
+            from ..model import Dataset
+            job = JOBS[key]
+            buf = io.StringIO()
+            try:
+                conn = target_connector(name, t, me)
+                with contextlib.redirect_stdout(buf):
+                    if action == "resolve":
+                        r = target.check(conn, base, t["label"])
+                        job["log"].append(f"Lookups resolved {r['lookups']['resolved']} of {r['lookups']['total']}; "
+                                          f"CPQ products in Revenue Cloud: {r['product_match']['by_status']}")
+                    elif action == "catalog_plan":
+                        r = catalog_load.write_plan(conn, Dataset(base), base, t["label"])
+                        job["log"].append(f"To create: {r['counts']}")
+                        job["log"] += [f"note: {n}" for n in r["notes"]]
+                    elif action == "catalog_apply":
+                        r = catalog_load.apply(conn, Dataset(base), base, t["label"])
+                        catalog_load.write_plan(conn, Dataset(base), base, t["label"])
+                        job["log"].append(f"Created: {r['created']}")
+                        job["log"] += [f"error: {e['object']} {e['source']}: {e['error']}" for e in r["errors"][:50]]
+                    elif action == "catalog_rollback":
+                        r = catalog_load.rollback(conn, base, t["label"])
+                        catalog_load.write_plan(conn, Dataset(base), base, t["label"])
+                        job["log"].append(f"Deleted: {r['deleted']}")
+                        job["log"] += [f"error: {e['object']} {e['id']}: {e['error']}" for e in r["errors"][:50]]
+                    else:
+                        r = reconcile.run(conn, base, t["label"])
+                        job["log"].append(f"Reconciliation: {r['summary']['verdict']}")
+                job["status"] = "failed" if any(x.startswith("error:") for x in job["log"]) else "done"
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                job["status"] = "failed"
+                job["error"] = f"{e.__class__.__name__}: {e}"
+                log.warning("Step %s on %s failed: %s", action, name, traceback.format_exc(limit=3))
+            finally:
+                job["log"] += [ln for ln in buf.getvalue().splitlines() if ln.strip()]
+                job["finished"] = datetime.now().isoformat(timespec="seconds")
+                save()
+
+        threading.Thread(target=work, daemon=True).start()
+        return redirect(url_for("steps_page", name=name))
+
     @app.route("/run/<name>/fields")
     def fields(name):
         r = load(name)
@@ -414,6 +551,8 @@ def create_app(runs_dir="runs", password: str | None = None,
                         z.write(f, f"load/{f.relative_to(base / 'load')}")
             buf.seek(0)
             return send_file(buf, as_attachment=True, download_name=f"{name}-load-files.zip")
+        if fname in ("catalog/Catalog_Load_Plan.xlsx",) and (base / fname).is_file():
+            return send_file(base / fname, as_attachment=True)
         if fname not in allowed:
             abort(404)
         return send_file(allowed[fname], as_attachment=True)

@@ -237,6 +237,12 @@ assessment ("Nothing loaded yet" until a load has happened).
 
 ## Catalog load into Revenue Cloud (with rollback)
 
+In the web app, open a run and click **Migration steps**: the migration as ordered steps (assess, connect
+the Revenue Cloud org, catalog, product rules, pricing, contracts, reconcile) with each step's status and
+buttons to check the org, plan, create and roll back the catalog. Choose the Revenue Cloud org at the top:
+the **practice org** (offline, inside the run folder: safe to try everything), your connected Salesforce
+org, or (admin / local) a Salesforce CLI alias. Create and roll back ask for confirmation.
+
 ```bash
 cpq2rca catalog plan     --out runs/<run> --target sf:<rca-org-alias>   # read-only: Catalog_Load_Plan.xlsx
 cpq2rca catalog apply    --out runs/<run> --target sf:<rca-org-alias>   # creates the records

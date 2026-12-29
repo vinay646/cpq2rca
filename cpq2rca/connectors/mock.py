@@ -43,6 +43,9 @@ class FolderConnector(Connector):
     def describe_fields(self, sobject: str) -> set[str]:
         recs = self._load(sobject)
         fields = {"Id", "Name"}
+        declared = self.folder / "_fields.json"  # optional {sobject: [field names]} for empty objects
+        if declared.exists():
+            fields.update(json.loads(declared.read_text()).get(sobject, []))
         for r in recs:
             fields.update(r.keys())
         return fields
