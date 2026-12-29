@@ -952,7 +952,10 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
     prods = {p.get("ProductCode"): p for p in _q(conn, "Product2", ["Id", "ProductCode", "ExternalId"]) or []
              if (p.get("ExternalId") or "").startswith(MARK)}
     pbes = defaultdict(list)
-    for e in _q(conn, "PricebookEntry", ["Id", "Product2Id", "ProductSellingModelId", "UnitPrice", "IsActive"]) or []:
+    for e in (_q(conn, "PricebookEntry", ["Id", "Product2Id", "ProductSellingModelId", "UnitPrice", "IsActive",
+                                          "Pricebook2Id", "CurrencyIsoCode"])
+              or _q(conn, "PricebookEntry", ["Id", "Product2Id", "ProductSellingModelId", "UnitPrice", "IsActive",
+                                             "Pricebook2Id"]) or []):
         if e.get("IsActive") and e.get("ProductSellingModelId"):
             pbes[e["Product2Id"]].append(e)
     psms = {m["Id"]: m for m in _q(conn, "ProductSellingModel", ["Id", "SellingModelType", "PricingTermUnit"]) or []}
@@ -975,6 +978,9 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                   "SalesTransactionItemSource": f"CPQ2RCA_TEST_{n}"}
             if end:
                 ln["EndDate"] = end
+            if e.get("CurrencyIsoCode"):
+                ln["STICurrencyIsoCode"] = e["CurrencyIsoCode"]
+            header = {"Pricebook": e.get("Pricebook2Id"), "CurrencyIsoCode": e.get("CurrencyIsoCode")}
             lines.append(ln)
             meta.append({"line": n, "rule": i, "term": term, "list": e["UnitPrice"],
                          "expected_discount": _eval_formula(r["formula"] or "", {"ItemSubscriptionTerm": term,
@@ -993,7 +999,8 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
     if not mapping:
         res["errors"].append("QuoteEntitiesMapping not found on the pricing context")
         return res
-    data = json.dumps({"SalesTransaction": {"businessObjectType": "Quote", "SalesTransactionItem": lines}})
+    head = {k: v for k, v in header.items() if v}  # the price book the loaded prices are in (list price lookup)
+    data = json.dumps({"SalesTransaction": {"businessObjectType": "Quote", **head, "SalesTransactionItem": lines}})
 
     def price(api):
         body = {"inputs": [{"contextDefinitionId": ctx, "contextMappingId": mapping, "pricingProcedureId": api,
@@ -1023,9 +1030,15 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         res["switched_off_again"] = not err
         if err:
             res["errors"].append(f"switch the copy off again: {err}")
-    vals = {k: {a: _line_values(v[0], a) for a in ("NetUnitPrice", "ListPrice", "Discount", "NetTotalPrice",
-                                                   "PriceWaterFall")}
-            for k, v in out.items()}
+    def keyed(pr):
+        """line number (payload order) -> attribute values, matched on product code + term, not on generated ids"""
+        codes, terms = _line_values(pr, "ProductCode"), _line_values(pr, "SubscriptionTerm")
+        want = {(ln["ProductCode"], ln["SubscriptionTerm"]): i for i, ln in enumerate(lines, 1)}
+        remap = {g: want.get((codes.get(g), _num(terms.get(g)) and int(_num(terms.get(g))))) for g in codes}
+        return {a: {remap[g]: v for g, v in _line_values(pr, a).items() if remap.get(g)}
+                for a in ("NetUnitPrice", "ListPrice", "Discount", "NetTotalPrice", "PriceWaterFall", "TotalPrice",
+                          "Subtotal")}
+    vals = {k: keyed(v[0]) for k, v in out.items()}
     # per result attribute (line 1): is it set, and does the copy differ from the base? (no values)
     res["fields"] = {}
     if "base" in out and "copy" in out and isinstance(out["copy"][0], dict):
