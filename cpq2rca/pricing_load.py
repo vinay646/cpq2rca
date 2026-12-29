@@ -906,7 +906,8 @@ def _line_values(result, key) -> dict:
             for v in x:
                 walk(v, k)
     walk(result)
-    return out
+    # generated ids count the header too (CTX_Quote_1, CTX_QuoteLineItem_2, ...): number lines in payload order
+    return {i: out[k] for i, k in enumerate(sorted(out), 1)}
 
 
 def _set_enabled(conn, set_id: str, on: bool) -> str:
@@ -1032,16 +1033,20 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         b = vals.get("base", {}).get("NetUnitPrice", {}).get(n)
         c = vals.get("copy", {}).get("NetUnitPrice", {}).get(n)
         lp = vals.get("copy", {}).get("ListPrice", {}).get(n) or mt["list"]
+        disc = vals.get("copy", {}).get("Discount", {}).get(n)
         x = mt["expected_discount"]
         verdict = "no result"
-        if c is not None and x is not None and lp:
-            if abs(c - lp * (1 - x / 100)) < 0.01:
+        # the original procedure prices the same line without the rule: the copy should be that less the discount
+        if c is not None and b and x is not None:
+            if abs(c - b * (1 - x / 100)) <= max(0.01, abs(b) * 1e-6):
                 verdict = "match (discount read as percent)"
-            elif abs(c - lp * (1 - x)) < 0.01:
+            elif abs(c - b * (1 - x)) <= max(0.01, abs(b) * 1e-6):
                 verdict = "match (discount read as a fraction)"
             else:
                 verdict = "mismatch"
-        res["lines"].append({**mt, "base_net": b, "copy_net": c, "list_used": lp, "verdict": verdict})
+        res["lines"].append({**mt, "base_net": b, "copy_net": c, "list_used": lp, "copy_discount": disc,
+                             "discount_set": disc is not None and x is not None and abs(float(disc) - x) < 1e-9,
+                             "verdict": verdict})
     out_dir = Path(run_dir) / "pricing"
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "procedure_test.json").write_text(json.dumps({**res, "raw": {k: v[0] for k, v in out.items()}},

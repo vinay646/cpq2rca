@@ -184,4 +184,4 @@ def test_price_test_switches_the_copy_off_again(work):
     vers = json.loads((org / "ExpressionSetVersion.json").read_text())
     assert not any(v["IsActive"] for v in vers if "CPQ2RCA" in (v.get("ApiName") or ""))
     lines = [{"NetUnitPrice": {"value": 90.0, "dataPath": ["CTX_Quote_1", "CTX_QuoteLineItem_2"]}}]
-    assert pricing_load._line_values(lines, "NetUnitPrice") == {2: 90.0}
+    assert pricing_load._line_values(lines, "NetUnitPrice") == {1: 90.0}  # header is _1: first line is 1

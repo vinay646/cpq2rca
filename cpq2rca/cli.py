@@ -212,9 +212,9 @@ def main(argv=None):
             print(f"Pricing test: {len(r['lines'])} line(s), copy switched off again: {r.get('switched_off_again')}, "
                   f"errors {len(r['errors'])}")
             for ln in r["lines"]:  # no product codes or prices in logs
-                print(f"  line {ln['line']}: rule {ln['rule']}, term {ln['term']} -> {ln['verdict']}; base procedure "
-                      f"{'same as list' if ln['base_net'] == ln['list_used'] else 'differs from list'}")
-            print(f"  result keys: {r.get('result_keys')}")
+                print(f"  line {ln['line']}: rule {ln['rule']}, term {ln['term']} -> {ln['verdict']}; discount set by "
+                      f"the rule: {ln['discount_set']}; copy price lower than base: "
+                      f"{None if None in (ln['copy_net'], ln['base_net']) else ln['copy_net'] < ln['base_net']}")
             for k, v in (r.get("process_errors") or {}).items():
                 print(f"  pricing errors ({k}): {re.sub(r'01t[0-9A-Za-z]{12,15}', '01t...', v)[:600]}")
             for x in r["notes"] + r["errors"]:
