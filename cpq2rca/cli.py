@@ -221,6 +221,8 @@ def main(argv=None):
                           f"{pr.get('inserted_before')}: {pr.get('created')}")
                     for i, a in enumerate(pr.get("added") or [], 1):  # no names or values in logs
                         print(f"  added rule {i}: formula {re.sub(r'[0-9.]+', 'N', a['formula'])}")
+                    for x in pr.get("repairs") or []:
+                        print(f"  repair: {x}")
                     for i, a in enumerate(pr.get("skipped") or [], 1):
                         print(f"  skipped rule {i}: {re.sub(chr(39) + '[^' + chr(39) + ']*' + chr(39), 'X', a['reason'])}")
             else:
