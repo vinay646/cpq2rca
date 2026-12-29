@@ -139,6 +139,14 @@ def main(argv=None):
             ls = r["load"]["summary"]
             print(f"Load files: {ls['orders']} orders ({ls['order_lines']} lines), {ls['quotes']} quotes "
                   f"{ls['by_status']} | {ls['lookups']} target values to look up -> {Path(args.out) / 'load'}")
+            from collections import Counter
+
+            errors = Counter(c["message"] for p in r["load"]["payloads"] for c in p["checks"] if c["level"] == "error")
+            for m, n in errors.most_common(5):
+                print(f"  dry-check error ({n}x): {m}")
+            skipped = Counter(x["reason"].split(":")[0] for x in r["load"]["skipped"])
+            if skipped:
+                print(f"  not loaded: {dict(skipped)}")
         s = r["summary"]
         print(f"Explained {s['items']} items | complexity {s['complexity_rating']} | "
               f"effort ~{s['effort_days']} days | approach {s['by_approach']}")
