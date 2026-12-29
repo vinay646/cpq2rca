@@ -254,6 +254,8 @@ def write_configuration_document(result: dict, path: str | Path, logo=None) -> P
     _table(doc, ["Measure", "Value"], [
         ("Overall migration complexity", (s["complexity_rating"], {"High": "C0392B", "Medium": "D68910", "Low": "1E8449"}[s["complexity_rating"]], True)),
         ("Configuration items explained", s["items"]),
+        *([("Standard CPQ buttons excluded (retired)", s["standard_actions_excluded"])]
+          if s.get("standard_actions_excluded") else []),
         ("Products (active / total)", f"{s['active_products']} / {s['products']}"),
         ("CPQ configuration records extracted", f"{s['total_records']:,}"),
         ("Indicative configuration effort", f"{s['effort_days']} person-days ({s['effort_hours']} h)"),

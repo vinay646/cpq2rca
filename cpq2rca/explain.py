@@ -736,20 +736,18 @@ def explain_qcp(ds: Dataset) -> list[dict]:
 
 
 # --------------------------------------------------- other configuration units
+def standard_actions(ds: Dataset) -> list[str]:
+    """Buttons installed by the CPQ package (Save, Calculate, Add Products...).
+    RCA's Transaction Line Editor has its own, so they are retired and left out
+    of the configuration items, scoring and effort."""
+    return sorted({a["Name"] for a in ds.get("SBQQ__CustomAction__c") if a.get("Name") in STANDARD_CPQ_ACTIONS})
+
+
 def explain_other(ds: Dataset) -> list[dict]:
     items = []
     for a in ds.get("SBQQ__CustomAction__c"):
         if a.get("Name") in STANDARD_CPQ_ACTIONS:
-            it = _item(ds, a, "SBQQ__CustomAction__c", "Custom Action (standard CPQ)", "Code & Process")
-            it["summary"] = (f"Standard CPQ line-editor {(a.get('SBQQ__Type__c') or 'action').lower()} installed with the package "
-                             f"({a.get('SBQQ__Location__c') or 'quote'} level).")
-            it["when"] = "On user click in the quote line editor."
-            it["rca_target"] = "Built-in Transaction Line Editor capability (no migration)"
-            it["notes"].append("Standard CPQ action - RCA has built-in equivalents; no migration work.")
-            it = _finish(it, 0)
-            it["approach"], it["effort_hours"] = "Retire", 0
-            items.append(it)
-            continue
+            continue  # installed by the CPQ package; retired - see standard_actions()
         it = _item(ds, a, "SBQQ__CustomAction__c", "Custom Action", "Code & Process")
         it["summary"] = f"{a.get('SBQQ__Type__c')} shown in the {a.get('SBQQ__Location__c')} that users click to run custom behaviour."
         it["when"] = "On user click."

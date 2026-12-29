@@ -3,7 +3,7 @@
 <div class="sub">Extracted {{ s.extracted_at|nicedate }} &middot; {{ s.org.org_id }} {% for p in s.org.packages or [] %}&middot; {{ p.name }} {{ p.version }} {% endfor %}</div>
 <div class="grid">
 <div class="card kpi"><div class="l">Complexity</div><div class="v"><span class="pill {{ s.complexity_rating }}" style="font-size:20px">{{ s.complexity_rating }}</span></div></div>
-<div class="card kpi"><div class="l">Config items</div><div class="v">{{ s['items'] }}</div></div>
+<div class="card kpi"><div class="l">Config items</div><div class="v">{{ s['items'] }}</div>{% if s.standard_actions_excluded %}<div class="small muted">+ {{ s.standard_actions_excluded }} standard CPQ buttons excluded</div>{% endif %}</div>
 <div class="card kpi"><div class="l">CPQ records</div><div class="v">{{ '{:,}'.format(s.total_records) }}</div></div>
 <div class="card kpi"><div class="l">Indicative effort</div><div class="v">{{ s.effort_days }} d</div></div>
 <div class="card kpi"><div class="l">Findings H / M / L</div><div class="v">{{ s.findings.get('High',0) }} / {{ s.findings.get('Medium',0) }} / {{ s.findings.get('Low',0) }}</div></div>
