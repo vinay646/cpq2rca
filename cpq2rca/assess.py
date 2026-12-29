@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 import networkx as nx
 
 from .catalog import BY_NAME, CATEGORY_ORDER, RCA_OBJECT, REQUIRED_PARENTS, SCHEMA_OBJECTS, TWIN_PAIRS
-from . import rca_fields
+from . import explain, rca_fields
 from .model import Dataset, field_label
 
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}
@@ -67,11 +67,12 @@ def findings(ds: Dataset, items: list[dict]) -> list[dict]:
                             "was deleted. They do nothing in CPQ today and are left out of the explanations.",
                             orphan_lines, "Confirm in CPQ (check the Recycle Bin), then exclude from migration or clean up."))
 
-    std = [it for it in items if it["type"] == "Custom Action (standard CPQ)"]
+    std = explain.standard_actions(ds)
     if std:
-        out.append(_finding("Low", "Code & Process", f"{len(std)} standard CPQ line-editor actions - no migration needed",
-                            "Installed by the CPQ package (Save, Calculate, Add Products...). RCA has built-in equivalents.",
-                            [i["name"] for i in std], "No action; excluded from effort."))
+        out.append(_finding("Low", "Code & Process", f"{len(std)} standard CPQ buttons excluded (retired)",
+                            "Installed by the CPQ package (Save, Calculate, Add Products...). RCA's Transaction Line "
+                            "Editor has its own, so they are not migrated and are left out of the items and effort.",
+                            std, "No action."))
     for it in items:
         if it["type"] == "Configurable Product" and any("nothing to configure" in n for n in it["notes"]):
             out.append(_finding("Low", "Bundles", f"'{it['name']}' is configurable but has nothing to configure",
@@ -80,7 +81,7 @@ def findings(ds: Dataset, items: list[dict]) -> list[dict]:
             out.append(_finding("Low", "Price Rules", f"Price rule '{it['name']}' has no actions", "It has no effect.",
                                 [it["id"]], "Retire, or add the missing action."))
 
-    inactive = [it for it in items if not it["active"] and it["type"] != "Custom Action (standard CPQ)"]
+    inactive = [it for it in items if not it["active"]]
     if inactive:
         out.append(_finding("Low", "Hygiene", f"{len(inactive)} inactive rule(s) / record(s)",
                             "Inactive configuration usually does not need migrating.",
@@ -412,6 +413,7 @@ def summary(ds: Dataset, items: list[dict], fnds: list[dict]) -> dict:
         "automation": {"status": (ds.manifest.get("automation") or {}).get("status", "not_available"),
                        **((ds.manifest.get("automation") or {}).get("counts") or {})},
         "items": len(items),
+        "standard_actions_excluded": len(explain.standard_actions(ds)),
         "by_type": dict(by_type),
         "by_approach": {k: by_approach.get(k, 0) for k in ("Direct", "Adapt", "Redesign", "Retire")},
         "by_category": {c: dict(per_cat[c]) for c in CATEGORY_ORDER if c in per_cat},

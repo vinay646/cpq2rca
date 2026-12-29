@@ -123,7 +123,8 @@ those folders when testing ends.
 Products, price books, bundles (features, options, option constraints, configuration attributes), product rules
 (error conditions, actions, configuration rules, lookup queries), summary variables, price rules (conditions,
 actions, lookups), discount schedules and tiers, block prices, contracted prices, costs, MDQ dimensions, Quote
-Calculator Plugin (hook, field and SOQL analysis), custom actions, guided selling, search filters, quote templates,
+Calculator Plugin (hook, field and SOQL analysis), custom actions (the standard buttons the CPQ package installs,
+such as Save, Calculate and Add Products, are retired: counted but left out of items and effort), guided selling, search filters, quote templates,
 quote terms and their conditions, CPQ translations (grouped by language), Advanced Approvals, and record counts for
 quotes, quote lines, contracts, subscriptions and assets.
 

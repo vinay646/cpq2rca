@@ -132,9 +132,9 @@ def test_real_org_patterns(tmp_path):
         "SBQQ__ProductOption__c": [{"Id": "a9Z000000000001AAA", "Name": "PO-1", "SBQQ__ConfiguredSKU__c": None,
                                     "SBQQ__OptionalSKU__c": None, "SBQQ__Feature__c": None}],
     })
-    std = [i for i in r["items"] if i["type"] == "Custom Action (standard CPQ)"]
-    assert len(std) == 2 and all(i["effort_hours"] == 0 and i["approach"] == "Retire" for i in std)
+    # Standard CPQ buttons are retired: not items, not effort, counted in the summary.
+    assert not any(i["name"] in ("Calculate", "Save") for i in r["items"])
+    assert r["summary"]["standard_actions_excluded"] == 2
     titles = " | ".join(f["title"] for f in r["findings"])
     assert "2 orphan record(s) with no parent" in titles
-    assert "standard CPQ line-editor actions" in titles
-    assert not any(i["type"] == "Custom Action" for i in r["items"] if i["name"] in ("Calculate", "Save"))
+    assert "2 standard CPQ buttons excluded (retired)" in titles
