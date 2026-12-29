@@ -257,6 +257,19 @@ class SalesforceConnector(Connector):
             out += self._send("PATCH", f"{self.api}/composite/sobjects", json=body)
         return out
 
+    def set_constraint_status(self, expression_set_id: str, version_id: str, status: str) -> tuple[bool, str]:
+        """Activate / deactivate a constraint model version through the resource Constraint Builder uses
+        (it deploys the model to the solver; an IsActive update does not). It can answer 200 with
+        success false."""
+        try:
+            r = self._send("PATCH", f"{self.api}/industries/constraints/{expression_set_id}/versions/{version_id}",
+                           json={"status": status})
+        except RuntimeError as e:
+            return False, str(e)[:500]
+        if isinstance(r, dict) and r.get("success") is False:
+            return False, json.dumps(r)[:500]
+        return True, ""
+
     def delete(self, ids: list[str]) -> list[dict]:
         out = []
         for i in range(0, len(ids), 200):

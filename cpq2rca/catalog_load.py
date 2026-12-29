@@ -309,7 +309,11 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
 
 # ------------------------------------------------------------------ rollback
 def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
-    """Delete everything the tool created in the target, children first. Read the markers in the org."""
+    """Delete everything the tool created in the target, children first. Read the markers in the org.
+    Constraint models the tool created reference these products, so they are removed first."""
+    from . import rules_load
+
+    rules_first = rules_load.rollback(conn, run_dir, target_label)
     prods = [p for p in _q(conn, "Product2", ["Id", "ExternalId", "ProductCode"], f"ExternalId LIKE '{MARK}%'")
              if (p.get("ExternalId") or "").startswith(MARK)]
     pid = {p["Id"] for p in prods}
@@ -350,6 +354,9 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
             else:
                 msg = "; ".join(f"{e.get('statusCode', '')}: {e.get('message', '')}" for e in r.get("errors") or [])
                 errors.append({"object": label, "id": r.get("id"), "error": msg})
+    for k, v in rules_first["deleted"].items():
+        deleted[k] += v
+    errors = rules_first["errors"] + errors
     result = {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted), "errors": errors,
               "kept_selling_models": len(made & used)}
     out = run_dir / "catalog"

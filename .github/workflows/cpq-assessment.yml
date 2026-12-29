@@ -75,6 +75,7 @@ jobs:
           AI_FLAG=()
           if [ "$AI_ENABLED" = "true" ]; then AI_FLAG=(--ai); fi
           cpq2rca run --source sf:cpq-source --out "runs/$RUN_NAME" "${AI_FLAG[@]}"
+          cpq2rca rules plan --out "runs/$RUN_NAME" || echo "Product rule translation failed"
       - name: Authenticate to the Revenue Cloud org
         if: inputs.rca_auth_secret != ''
         env:

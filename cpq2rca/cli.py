@@ -108,6 +108,11 @@ def main(argv=None):
     p.add_argument("--out", required=True, help="the run folder (holds the CPQ extract)")
     p.add_argument("--target", required=True, help="Revenue Cloud org: sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
+    p = sub.add_parser("rules", help="CPQ product rules -> Revenue Cloud constraint models (plan / apply / rollback)")
+    p.add_argument("action", choices=["plan", "apply", "rollback"])
+    p.add_argument("--out", required=True)
+    p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
+    p.add_argument("--logo")
     p = sub.add_parser("serve")
     p.add_argument("--runs", default="runs")
     p.add_argument("--host", default="127.0.0.1")
@@ -123,6 +128,28 @@ def main(argv=None):
 
     if args.cmd == "serve":
         serve(args.runs, args.host, args.port)
+        return
+    if args.cmd == "rules":
+        from collections import Counter
+
+        from . import rules_load
+        from .model import Dataset
+
+        out = Path(args.out)
+        s = rules_load.write_plan(Dataset(out), out, logo=args.logo)
+        print(f"Product rules: {s['models']} constraint model(s) | rules {s['counts']} -> {out / 'rules'}")
+        if args.action != "plan":
+            if not args.target:
+                raise SystemExit("--target is required for apply and rollback")
+            conn = make_connector(args.target)
+            if args.action == "apply":
+                r = rules_load.apply(conn, Dataset(out), out, args.target)
+                print(f"Rules apply: created {r['created']} | errors {len(r['errors'])}")
+            else:
+                r = rules_load.rollback(conn, out, args.target)
+                print(f"Rules rollback: deleted {r['deleted']} | errors {len(r['errors'])}")
+            for (obj, msg), n in Counter((e["object"], e["error"]) for e in r["errors"]).most_common(10):
+                print(f"  error ({n}x) {obj}: {msg[:300]}")
         return
     if args.cmd == "catalog":
         from . import catalog_load
