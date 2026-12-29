@@ -500,7 +500,9 @@ def create_app(runs_dir="runs", password: str | None = None,
                      "log": [], "started": datetime.now().isoformat(timespec="seconds")}
 
         def save():
-            (base / "step_job.json").write_text(json.dumps(JOBS[key], indent=1, default=str))
+            tmp = base / "step_job.json.tmp"  # readers never see a half-written file
+            tmp.write_text(json.dumps(JOBS[key], indent=1, default=str))
+            tmp.replace(base / "step_job.json")
 
         save()
 
