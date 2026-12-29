@@ -94,6 +94,16 @@ class FolderConnector(Connector):
         self._save("ExpressionSetVersion", recs)
         return True, ""
 
+    def invoke_action(self, name: str, inputs: dict) -> tuple[bool, str]:
+        self._add("_actions", {"Id": f"act{len(self._safe('_actions')) + 1}", "action": name, **inputs})
+        return True, ""
+
+    def _safe(self, sobject):
+        try:
+            return self._load(sobject)
+        except ObjectNotFound:
+            return []
+
     def update(self, sobject: str, records: list[dict]) -> list[dict]:
         recs = self._load(sobject)
         by_id = {r["Id"]: r for r in recs}

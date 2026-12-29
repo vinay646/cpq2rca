@@ -396,8 +396,21 @@ def create_app(runs_dir="runs", password: str | None = None,
                     "catalog_apply": "Create the catalog in Revenue Cloud",
                     "catalog_rollback": "Roll back the catalog (and its product rules)",
                     "rules_plan": "Translate the product rules", "rules_apply": "Create the constraint models",
-                    "rules_rollback": "Roll back the constraint models", "reconcile": "Reconcile"}
-    WRITES = {"catalog_apply", "catalog_rollback", "rules_apply", "rules_rollback"}
+                    "rules_rollback": "Roll back the constraint models", "pricing_plan": "Plan the pricing",
+                    "pricing_apply": "Create the discount tiers", "pricing_rollback": "Roll back the discount tiers",
+                    "reconcile": "Reconcile"}
+    WRITES = {"catalog_apply", "catalog_rollback", "rules_apply", "rules_rollback", "pricing_apply",
+              "pricing_rollback"}
+
+    @app.route("/run/<name>/pricing")
+    def pricing_page(name):
+        from .. import pricing_load
+        from ..model import Dataset
+
+        r = load(name)
+        tr = pricing_load.translate(Dataset(run_path(name)))
+        last = read_json(run_path(name) / "pricing" / "last_result.json")
+        return render_template("pricing.html", name=name, r=r, s=r["summary"], tr=tr, last=last)
 
     @app.route("/run/<name>/rules")
     def rules_page(name):
@@ -495,7 +508,7 @@ def create_app(runs_dir="runs", password: str | None = None,
             import contextlib
             import io
 
-            from .. import catalog_load, reconcile, rules_load, target
+            from .. import catalog_load, pricing_load, reconcile, rules_load, target
             from ..model import Dataset
             job = JOBS[key]
             buf = io.StringIO()
@@ -525,6 +538,21 @@ def create_app(runs_dir="runs", password: str | None = None,
                         job["log"] += [f"error: {e['source']}: {e['error']}" for e in r["errors"][:50]]
                     elif action == "rules_rollback":
                         r = rules_load.rollback(conn, base, t["label"])
+                        job["log"].append(f"Deleted: {r['deleted']}")
+                        job["log"] += [f"error: {e['object']} {e['id']}: {e['error']}" for e in r["errors"][:50]]
+                    elif action == "pricing_plan":
+                        r = pricing_load.write_plan(Dataset(base), base)
+                        job["log"].append(f"{r['schedules']} discount schedule(s), {r['tiers']} tier(s); "
+                                          f"price rules {r['rules']}")
+                    elif action == "pricing_apply":
+                        pricing_load.write_plan(Dataset(base), base)
+                        r = pricing_load.apply(conn, Dataset(base), base, t["label"])
+                        job["log"].append(f"Created: {r['created']}")
+                        job["log"] += [f"{m} tiers: {how}" for m, how in r["schedules"].items()]
+                        job["log"] += [f"Refreshed decision table {x}" for x in r["refreshed"]]
+                        job["log"] += [f"error: {e['source']}: {e['error']}" for e in r["errors"][:50]]
+                    elif action == "pricing_rollback":
+                        r = pricing_load.rollback(conn, base, t["label"])
                         job["log"].append(f"Deleted: {r['deleted']}")
                         job["log"] += [f"error: {e['object']} {e['id']}: {e['error']}" for e in r["errors"][:50]]
                     elif action == "catalog_rollback":
@@ -581,7 +609,10 @@ def create_app(runs_dir="runs", password: str | None = None,
                         z.write(f, f"load/{f.relative_to(base / 'load')}")
             buf.seek(0)
             return send_file(buf, as_attachment=True, download_name=f"{name}-load-files.zip")
-        if fname in ("catalog/Catalog_Load_Plan.xlsx", "rules/Product_Rules_Plan.xlsx") and (base / fname).is_file():
+        if fname.startswith("pricing/decision_tables/") and fname.endswith(".csv") and "/.." not in fname \
+                and (base / fname).is_file():
+            return send_file(base / fname, as_attachment=True)
+        if fname in ("catalog/Catalog_Load_Plan.xlsx", "rules/Product_Rules_Plan.xlsx", "pricing/Pricing_Plan.xlsx") and (base / fname).is_file():
             return send_file(base / fname, as_attachment=True)
         if fname not in allowed:
             abort(404)

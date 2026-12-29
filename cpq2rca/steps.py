@@ -118,12 +118,33 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
                 "summary": summ, "next": nxt, "links": links})
     npr = sum(counts.get(o, 0) for o in ("SBQQ__PriceRule__c", "SBQQ__DiscountSchedule__c", "SBQQ__BlockPrice__c",
                                           "SBQQ__ContractedPrice__c"))
-    out.append({"key": "pricing", "title": "Pricing procedure (price rules, discount schedules, block prices)",
-                "status": LOCKED if not catalog_done else NOT_BUILT,
-                "summary": f"{npr} CPQ pricing record(s) to rebuild in the pricing procedure and price adjustment schedules.",
-                "next": "Needs the catalog loaded (step 3)." if not catalog_done else
-                        "The tool explains each item today; creating the pricing procedure is the next build.",
-                "links": [("Configuration", "items")]})
+    p_plan = _read(run_dir / "pricing" / "plan.json")
+    p_last = _read(run_dir / "pricing" / "last_result.json")
+    links = [("Pricing design", "pricing_page")]
+    if p_plan:
+        links.append(("Pricing_Plan.xlsx", "file:pricing/Pricing_Plan.xlsx"))
+    if not catalog_done:
+        st, summ, nxt = LOCKED, f"{npr} CPQ pricing record(s).", "Needs the catalog loaded (step 3)."
+    elif p_last and p_last.get("action") == "apply":
+        c = p_last.get("created") or {}
+        st = DONE if c.get("PriceAdjustmentTier") and not p_last["errors"] else ATTENTION
+        summ = (f"Loaded {p_last['at'][:10]}: {c.get('PriceAdjustmentTier', 0)} discount tier(s), "
+                f"{len(p_last['errors'])} error(s).")
+        nxt = ("Clone the pricing procedure, add the elements from the pricing design (Tier Discount for slab "
+               "schedules, the price rules), simulate a quote, then activate the clone." if st == DONE else
+               "Fix the errors shown, roll back and create again.")
+    else:
+        pc = (p_plan or {}).get("counts") or {}
+        st = NEXT
+        summ = (f"Plan ready: {pc.get('schedules', 0)} discount schedule(s) as {pc.get('tiers', 0)} tier record(s); "
+                f"price rules {pc.get('rules', {})}; {pc.get('block_prices', 0)} block price(s) to rebuild by hand."
+                if p_plan else f"{npr} CPQ pricing record(s) to plan.")
+        if p_last and p_last.get("action") == "rollback":
+            summ += f" Rolled back {p_last['at'][:10]}."
+        nxt = ("Plan, read the pricing design, create the discount tiers, then add the price-rule elements to a "
+               "clone of the pricing procedure.")
+    out.append({"key": "pricing", "title": "Pricing (discount schedules, price rules, block prices)", "status": st,
+                "summary": summ, "next": nxt, "links": links})
 
     # 6. Contracts and open quotes
     if not rd:

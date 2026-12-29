@@ -270,6 +270,17 @@ class SalesforceConnector(Connector):
             return False, json.dumps(r)[:500]
         return True, ""
 
+    def invoke_action(self, name: str, inputs: dict) -> tuple[bool, str]:
+        """Run a standard invocable action (e.g. refreshDecisionTable). Returns (ok, message)."""
+        try:
+            r = self._send("POST", f"{self.api}/actions/standard/{name}", json={"inputs": [inputs]})
+        except RuntimeError as e:
+            return False, str(e)[:500]
+        r = (r or [{}])[0]
+        if not r.get("isSuccess", True):
+            return False, json.dumps(r.get("errors"))[:500]
+        return True, ""
+
     def delete(self, ids: list[str]) -> list[dict]:
         out = []
         for i in range(0, len(ids), 200):
