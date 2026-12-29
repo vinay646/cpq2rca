@@ -320,6 +320,14 @@ cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
   `ItemDiscountPercentage`, ...); custom fields need an entry in `runs/<run>/pricing/tag_map.json`, e.g.
   `{"Employee_Count__c": "EmployeeCount"}`. Rules with lookups, summary variables or unmapped fields are reported
   as manual with the reason. Rollback deletes the copy.
+- **Test price:** `cpq2rca pricing test --target ...` (workflow `pricing_action=test`) prices sample lines (one
+  per added rule, 12- and 36-month terms) through the org's procedure and the copy with Salesforce headless pricing,
+  and checks each line against the discount the CPQ formula gives. Salesforce prices only with an active procedure,
+  so the copy is switched on for the test and off again; quotes keep using the procedure in Revenue Settings.
+  Full result: `pricing/procedure_test.json`.
+- **Known org difference:** some orgs refuse, at create, the lookup inputs of the copied Price Revision step
+  (`ValidStartDate`, `ValidEndDate`, `Region`). The copy drops them and lists each change; check renewal price
+  revision in the copy before activating it.
 - **Block prices** are listed for manual rebuild.
 
 Output: `pricing/Pricing_Plan.xlsx`, `pricing/decision_tables/*.csv` and the web **Pricing design** page.
