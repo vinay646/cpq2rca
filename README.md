@@ -217,7 +217,9 @@ It detects whether the target is the CPQ org itself or a separate org (separate:
 products by product code, and the Contract is not linked), checks that the price book, selling models
 (matched by name or by type, term and unit), products and price book entries exist, fills in
 `load/lookups.csv`, writes `load/resolved/` with every file whose values all resolved (ready to post), and
-lists required custom fields the target adds on Order, OrderItem, Quote and QuoteLineItem. Output:
+lists required custom fields the target adds on Order, OrderItem, Quote and QuoteLineItem, and compares
+every CPQ product with the Revenue Cloud catalog by product code (missing, inactive, selling model missing,
+no price book entry with the needed selling model, or ready; products on live business first). Output:
 `Target_Check.xlsx` and `target_check.json`. In the GitHub workflow, set the optional `rca_auth_secret` input
 to the secret holding the Revenue Cloud org's SFDX auth URL; reconciliation then runs against that org too.
 
