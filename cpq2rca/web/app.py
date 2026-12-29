@@ -364,11 +364,19 @@ def create_app(runs_dir="runs", password: str | None = None,
         if rd:
             for t in tabs:
                 t["count"] = len(rd[t["key"]])
+        load_files = r.get("load")
+        if load_files:
+            tabs.append({"key": "load", "label": "Load files", "count": len(load_files["payloads"])})
+        recon_file = run_path(name) / "reconciliation.json"
+        recon = json.loads(recon_file.read_text()) if recon_file.exists() else None
+        if recon:
+            tabs.append({"key": "recon", "label": "Reconciliation", "count": len(recon["orders"])})
         tab = request.args.get("tab")
         if tab not in {t["key"] for t in tabs}:
             tab = "contracts"
         decision = request.args.get("decision", "")
         return render_template("cutover.html", name=name, r=r, s=r["summary"], rd=rd, tabs=tabs, tab=tab,
+                               load=load_files, recon=recon,
                                decision=decision, DECISION_TEXT=DECISION_TEXT, QUOTE_TEXT=QUOTE_TEXT)
 
     @app.route("/run/<name>/fields")
@@ -394,6 +402,16 @@ def create_app(runs_dir="runs", password: str | None = None,
                     z.write(f, f"extract/{f.name}")
             buf.seek(0)
             return send_file(buf, as_attachment=True, download_name=f"{name}-extract.zip")
+        if fname == "load.zip" and (base / "load").is_dir():
+            import io
+            import zipfile
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for f in sorted((base / "load").rglob("*")):
+                    if f.is_file():
+                        z.write(f, f"load/{f.relative_to(base / 'load')}")
+            buf.seek(0)
+            return send_file(buf, as_attachment=True, download_name=f"{name}-load-files.zip")
         if fname not in allowed:
             abort(404)
         return send_file(allowed[fname], as_attachment=True)

@@ -215,7 +215,7 @@ def _item_block(doc, it):
     r.font.color.rgb = _rgb("8A95A3")
 
 
-def _readiness_section(doc, rd: dict) -> None:
+def _readiness_section(doc, rd: dict, load: dict | None = None) -> None:
     from ..transactions import DECISION_TEXT, QUOTE_TEXT
 
     s, rec = rd["summary"], rd["recommendation"]
@@ -262,6 +262,25 @@ def _readiness_section(doc, rd: dict) -> None:
                    [(q["name"], q["account"], q["type"], q["status"], q["lines"], q["expires"], q["action"],
                      "; ".join(q["notes"])) for q in todo[:60]],
                    widths=[2, 2.8, 1.8, 1.8, 1.1, 2, 3, 3], font=8)
+
+    if load:
+        ls = load["summary"]
+        doc.add_heading("Load files (dry run)", level=2)
+        doc.add_paragraph(
+            f"{ls['orders']} order(s) with {ls['order_lines']} line(s) and {ls['quotes']} quote(s) are ready as "
+            "Revenue Cloud Place Sales Transaction request bodies in the load folder, checked against the Revenue "
+            f"Cloud schema. {ls['lookups']} value(s) only the target org knows (price book entries, selling models, "
+            "price book) are listed in lookups.csv. Nothing has been loaded.")
+        _table(doc, ["Status", "Files", "Meaning"],
+               [(k, v, {"ready": "Can be loaded once the lookups are filled in",
+                        "review": "Load after the flagged points are agreed",
+                        "standby": "Load only if the quote is still open at cut-over",
+                        "blocked": "Fails the dry check: fix before loading"}[k])
+                for k, v in ls["by_status"].items() if v], widths=[2.5, 1.8, 12.7])
+        if load.get("manual"):
+            doc.add_paragraph("Manual steps after the orders are activated:")
+            for x in load["manual"]:
+                doc.add_paragraph(f"{x['source']}: {x['step']}", style="List Bullet")
 
 
 def write_configuration_document(result: dict, path: str | Path, logo=None) -> Path:
@@ -386,7 +405,7 @@ def write_configuration_document(result: dict, path: str | Path, logo=None) -> P
     n = 3
     rd = result.get("transactions")
     if rd:
-        _readiness_section(doc, rd)
+        _readiness_section(doc, rd, result.get("load"))
         n = 4
 
     # ----------------------------------------------------- config by category

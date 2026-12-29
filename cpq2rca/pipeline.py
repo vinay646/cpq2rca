@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import assess, explain, transactions
+from . import assess, explain, loadfiles, transactions
 from .extract import extract
 from .model import Dataset
 
@@ -29,6 +29,9 @@ def analyse(run_dir: str | Path, ai: bool = False, progress=None) -> dict:
         "transactions": readiness,
         "graph": assess.graph(ds, items),
     }
+    manifest = loadfiles.build(ds, result)
+    result["load"] = ({k: manifest[k] for k in ("summary", "payloads", "skipped", "manual", "same_org")}
+                      if manifest else None)
     (run_dir / "analysis.json").write_text(json.dumps(result, indent=1, default=str))
     return result
 

@@ -310,6 +310,20 @@ def _pricing_term(months) -> tuple[int, str]:
     return (1, _TERM_UNITS[m]) if m in _TERM_UNITS else (m, "Months")
 
 
+def product_selling_model(p: dict) -> dict:
+    """The RCA Product Selling Model a CPQ product maps to:
+    {"name", "selling_model_type" (OneTime / TermDefined / Evergreen), "pricing_term", "pricing_term_unit"}."""
+    sub = p.get("SBQQ__SubscriptionPricing__c")
+    stype = (p.get("SBQQ__SubscriptionType__c") or "").lower()
+    if not sub or (p.get("SBQQ__ChargeType__c") or "").lower() == "one-time":
+        return {"name": "One-Time", "selling_model_type": "OneTime", "pricing_term": None, "pricing_term_unit": None}
+    term, unit = _pricing_term(p.get("SBQQ__SubscriptionTerm__c"))
+    kind = "Evergreen" if "evergreen" in stype else "TermDefined"
+    period = UNIT_NAME.get(unit, unit) if term == 1 else f"{term} {unit}"
+    return {"name": f"{'Evergreen' if kind == 'Evergreen' else 'Term'} {period}", "selling_model_type": kind,
+            "pricing_term": term, "pricing_term_unit": unit}
+
+
 def selling_models(ds) -> list[dict]:
     """Product Selling Models the CPQ products need, derived from subscription
     settings. Every RCA price book entry carries one."""
@@ -317,21 +331,11 @@ def selling_models(ds) -> list[dict]:
     for p in ds.records.get("Product2", []):
         if p.get("IsActive") is False:
             continue
-        sub = p.get("SBQQ__SubscriptionPricing__c")
-        stype = (p.get("SBQQ__SubscriptionType__c") or "").lower()
-        if not sub or (p.get("SBQQ__ChargeType__c") or "").lower() == "one-time":
-            key = ("OneTime", None, None)
-        else:
-            term, unit = _pricing_term(p.get("SBQQ__SubscriptionTerm__c"))
-            key = ("Evergreen" if "evergreen" in stype else "TermDefined", term, unit)
+        m = product_selling_model(p)
+        key = (m["selling_model_type"], m["pricing_term"], m["pricing_term_unit"], m["name"])
         groups.setdefault(key, []).append(p.get("ProductCode") or p.get("Name") or p["Id"])
     out = []
-    for (kind, term, unit), codes in sorted(groups.items(), key=lambda kv: (kv[0][0], str(kv[0][1:]))):
-        if kind == "OneTime":
-            name = "One-Time"
-        else:
-            period = UNIT_NAME.get(unit, unit) if term == 1 else f"{term} {unit}"
-            name = f"{'Evergreen' if kind == 'Evergreen' else 'Term'} {period}"
+    for (kind, term, unit, name), codes in sorted(groups.items(), key=lambda kv: (kv[0][0], str(kv[0][1:3]))):
         out.append({"name": name, "selling_model_type": kind, "pricing_term": term, "pricing_term_unit": unit,
                     "products": sorted(codes), "count": len(codes)})
     return out

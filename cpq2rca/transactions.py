@@ -72,7 +72,7 @@ QUOTE_LINE_FIELDS = ["Id", "Name", "SBQQ__Quote__c", "SBQQ__Product__c", "SBQQ__
                      "SBQQ__NetTotal__c", "SBQQ__ChargeType__c", "SBQQ__SubscriptionPricing__c",
                      "SBQQ__SegmentIndex__c", "SBQQ__SegmentKey__c", "SBQQ__RequiredBy__c",
                      "SBQQ__UpgradedSubscription__c", "SBQQ__RenewedSubscription__c",
-                     "SBQQ__StartDate__c", "SBQQ__EndDate__c"]
+                     "SBQQ__StartDate__c", "SBQQ__EndDate__c", "SBQQ__ProrateMultiplier__c"]
 
 
 def _where(parts: list[tuple[tuple[str, ...], str]], have: set[str]) -> str:
@@ -274,7 +274,16 @@ def readiness(ds) -> dict | None:
             "primary": bool(q.get("SBQQ__Primary__c")), "lines": n_lines,
             "net_amount": _n(q.get("SBQQ__NetAmount__c")), "currency": q.get("CurrencyIsoCode") or "",
             "expires": str(exp or ""), "opportunity": opp.get("Name") or "",
-            "opportunity_stage": opp.get("StageName") or "", "action": action, "notes": notes})
+            "opportunity_stage": opp.get("StageName") or "", "action": action, "notes": notes,
+            "account_id": q.get("SBQQ__Account__c"), "start": str(_d(q.get("SBQQ__StartDate__c")) or ""),
+            "end": str(_d(q.get("SBQQ__EndDate__c")) or ""), "term": q.get("SBQQ__SubscriptionTerm__c"),
+            "line_detail": [{"product_id": ln.get("SBQQ__Product__c"), "product": pname(ln.get("SBQQ__Product__c")),
+                             "quantity": _n(ln.get("SBQQ__Quantity__c")), "net_price": ln.get("SBQQ__NetPrice__c"),
+                             "unit_price": None if ln.get("SBQQ__NetPrice__c") is None else round(
+                                 _n(ln["SBQQ__NetPrice__c"]) / (_n(ln.get("SBQQ__ProrateMultiplier__c")) or 1), 4),
+                             "start": str(_d(ln.get("SBQQ__StartDate__c")) or ""),
+                             "end": str(_d(ln.get("SBQQ__EndDate__c")) or ""),
+                             "segment": ln.get("SBQQ__SegmentIndex__c")} for ln in lines]})
 
     # ---- contracts and their subscriptions
     subs_by_contract = defaultdict(list)
@@ -354,6 +363,16 @@ def readiness(ds) -> dict | None:
                 "segment": first.get("SBQQ__SegmentLabel__c") or (seg_idx and f"Segment {seg_idx}") or "",
                 "source_records": len(grp), "billing_frequency": first.get("SBQQ__BillingFrequency__c") or "",
                 "charge_type": first.get("SBQQ__ChargeType__c") or "",
+                # for the load files: ids, and the price per pricing term (CPQ net prices are prorated
+                # over the line's dates; SBQQ__ProrateMultiplier__c = line length / product term)
+                "product_id": first.get("SBQQ__Product__c"), "account_id": c.get("AccountId"),
+                "subscription_ids": [s["Id"] for s in grp],
+                "unit_price": round(sum(_n(s.get("SBQQ__NetPrice__c")) / (_n(s.get("SBQQ__ProrateMultiplier__c")) or 1)
+                                        * _n(s.get("SBQQ__Quantity__c")) for s in grp) / qty, 4),
+                "currency": c.get("CurrencyIsoCode") or "",
+                "evergreen": "evergreen" in str(first.get("SBQQ__SubscriptionType__c")
+                                                or first.get("SBQQ__ProductSubscriptionType__c") or "").lower()
+                             or (not first.get("SBQQ__EndDate__c") and bool(c.get("SBQQ__Evergreen__c"))),
             })
 
         severities = {FLAG_TEXT[f][0] for f in flags}
@@ -373,6 +392,7 @@ def readiness(ds) -> dict | None:
             "start": str(_d(c.get("StartDate")) or ""), "end": str(end or ""),
             "days_left": (end - today).days if end else None,
             "subscriptions": len(subs), "lines": n_lines, "net_value": round(value, 2),
+            "account_id": c.get("AccountId"), "renewal_term": c.get("SBQQ__RenewalTerm__c") or c.get("ContractTerm"),
             "currency": c.get("CurrencyIsoCode") or "",
             "flags": {f: n for f, n in flags.items()},
             "reasons": [FLAG_TEXT[f][1] + (f" ({n})" if n > 1 else "") for f, n in
@@ -391,7 +411,9 @@ def readiness(ds) -> dict | None:
             "id": a["Id"], "name": a.get("Name"), "account": accounts.get(a.get("AccountId"))
             or a.get("AccountId") or "", "product": pname(a.get("Product2Id")) if a.get("Product2Id") else "",
             "quantity": _n(a.get("Quantity")), "status": a.get("Status") or "",
-            "child": bool(a.get("SBQQ__RequiredByAsset__c")),
+            "child": bool(a.get("SBQQ__RequiredByAsset__c")), "product_id": a.get("Product2Id"),
+            "account_id": a.get("AccountId"), "price": a.get("Price"), "currency": a.get("CurrencyIsoCode") or "",
+            "purchased": str(_d(a.get("PurchaseDate")) or ""),
             "decision": "Fix data first" if a.get("Product2Id") and not p else
                         "Migrate with its account's order" if a.get("Product2Id") else "Review (no product)",
         })

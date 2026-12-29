@@ -12,6 +12,8 @@ complexity against Revenue Cloud Advanced (RCA), and produces the client-facing 
 | `extract/_schema.json`, `extract/_automation.json` | Custom fields on quote, product and order objects; Flows, Apex triggers and validation rules on CPQ objects |
 | `extract/txn__*.json` | Active contracts, subscriptions and assets; quotes not yet ordered (changed in the last 12 months) with their lines, opportunities and account names. Skip with `--no-transactions` |
 | `analysis.json` | Explained items, findings, custom-field and twin-field inventory, dependency graph, cut-over readiness |
+| `load/` | Revenue Cloud load files (dry run): one Place Sales Transaction body per contract order, owned-asset orders, renewal and open-quote bodies, `lookups.csv` (target values to fill in), `xref.csv` (CPQ source of every line), `manifest.json` with dry-check results, `README.txt` with the load steps |
+| `Reconciliation.xlsx`, `reconciliation.json` | After the load: `cpq2rca reconcile` compares Revenue Cloud orders, lines, assets and quotes with the load files |
 | `CPQ_Configuration_Document.docx` | Branded business-readable configuration document |
 | `CPQ_Inventory_and_Assessment.xlsx` | Inventory + assessment; the *Configuration Items* sheet has blank Phase 2 review columns (Approved RCA target, Decision, Owner, Review status) to seed the mapping workbook |
 
@@ -184,6 +186,39 @@ Effort rates are in `explain.EFFORT` and cover configuration only. Calibrate the
 - CPQ records with blanks in fields RCA requires, required RCA fields with no CPQ equivalent, Product Selling
   Models to create, and custom fields that match a standard RCA field
 
+## Load files and reconciliation
+
+Every run writes `load/` from the cut-over readiness. Nothing connects to the target org.
+
+- **Orders**: one body per contract to migrate for `POST /connect/rev/sales-transaction/actions/place`
+  (Revenue Cloud Winter '27): a Draft order (`OrderReferenceNumber = CPQ-<contract number>`) with one order
+  item per subscription line, amendments folded in, the CPQ net price per pricing term as the unit price
+  (`pricingPref: Skip`), the start date of the original line, and the selling model's rules (term lines get a
+  billing frequency and end date, evergreen lines a billing frequency, one-time lines neither). Activating the
+  order is what creates assets Revenue Cloud can amend, renew and cancel. Owned one-time assets get one order
+  per account.
+- **Quotes**: renewal quotes for contracts ending within 90 days, and open quotes to load only if they are still
+  open at cut-over (repriced: `pricingPref: System`). Open amendment and renewal quotes become manual steps
+  (the place API cannot create them): redo them with the amend / renew actions on the new assets.
+- **Tokens**: values only the target org knows are written as `{{PricebookEntry:LIC-CORE|Term Annual|USD}}`,
+  `{{ProductSellingModel:Term Annual}}` and `{{Pricebook2:...}}` and listed in `lookups.csv`. Account, product
+  and contract ids are kept (same-org migration); for a separate target org build with `same_org=False`.
+- **Dry check**: unknown fields, required fields and picklist values against the Revenue Cloud schema, the
+  selling-model rules, quantities, dates and the 1,000-lines-per-transaction limit. Each file is `ready`,
+  `review`, `standby` or `blocked`.
+
+After loading and activating (rehearse in a sandbox first):
+
+```bash
+cpq2rca reconcile --out runs/<run> --target sf:<rca-org-alias>
+```
+
+It reads Order, OrderItem, Product2, Asset, Quote and QuoteLineItem (read-only) and reports each order as
+Not loaded / Draft (not activated) / Match / Mismatch, with every difference (missing or extra product,
+quantity, unit price x quantity, end date), asset quantities per account and product, and which quotes exist.
+Lines and assets are matched by product code. The GitHub workflow runs it against the same org after every
+assessment ("Nothing loaded yet" until a load has happened).
+
 ## RCA schema
 
 Which RCA fields are required comes from `cpq2rca/knowledge/rca_schema.json`. It is built from the Revenue Cloud
@@ -226,6 +261,8 @@ cpq2rca/explain.py        rule explainer + complexity scoring
 cpq2rca/assess.py         findings, custom fields, graph, summary
 cpq2rca/rca_fields.py     RCA required/recommended fields, CPQ field map, selling models
 cpq2rca/transactions.py   transaction detail extract + cut-over readiness
+cpq2rca/loadfiles.py      Revenue Cloud load files (dry run) + dry check
+cpq2rca/reconcile.py      post-load reconciliation (read-only against the target org)
 cpq2rca/knowledge/        rca_schema.json (from Salesforce Labs Revenue Cloud Foundations) + NOTICE
 tools/build_rca_schema.py rebuilds rca_schema.json for a new Revenue Cloud release
 cpq2rca/report/           docx and xlsx generators, branding (report/logo.png, bundled in the package)
