@@ -180,3 +180,18 @@ def test_sample_counts_match_detail():
     counts = json.loads((SAMPLE / "_counts.json").read_text())
     assert counts["Contract"] == len(json.loads((SAMPLE / "Contract.json").read_text()))
     assert counts["Contract.active"] == 8
+
+
+def test_line_without_product(tmp_path):
+    src = tmp_path / "src"
+    shutil.copytree(SAMPLE, src)
+    subs = json.loads((src / "SBQQ__Subscription__c.json").read_text())
+    for s in subs:
+        if s["Name"] == "SUB-0015":  # contract 00001007 (otherwise clean)
+            s["SBQQ__Product__c"] = None
+    (src / "SBQQ__Subscription__c.json").write_text(json.dumps(subs))
+    extract(FolderConnector(src), tmp_path / "run")
+    rd = analyse(tmp_path / "run")["transactions"]
+    c = contract(rd, "00001007")
+    assert c["decision"] == "Fix data first" and "no_product" in c["flags"]
+    assert any("Fix the data behind the 2 blocked" in w for w in rd["recommendation"]["why"])
