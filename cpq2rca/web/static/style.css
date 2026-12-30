@@ -96,3 +96,21 @@ nav a.guide { font-weight: 600; }
 .overview h3:first-child { margin-top: 0; }
 .ovtable { max-width: 520px; }
 .ovsteps li { margin: .35rem 0; line-height: 1.45; }
+
+/* grouped menu */
+nav.grouped{gap:6px 10px;align-items:center}
+nav.grouped .grp{display:inline-flex;gap:12px;align-items:center;padding-left:10px;border-left:1px solid var(--line)}
+nav.grouped .gl{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+nav.grouped a.main{background:var(--navy);color:#fff;padding:5px 12px;border-radius:6px;font-weight:600}
+nav.grouped a.cur{text-decoration:underline;text-underline-offset:4px;font-weight:700}
+nav.grouped a.main.cur{text-decoration:none}
+/* welcome strip */
+.welcome{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 18px}
+.welcome .w{background:#fff;border:1px solid var(--line);border-radius:8px;padding:14px 16px;border-top:4px solid var(--line)}
+.welcome .w.ok{border-top-color:#1f8a4c}.welcome .w.now{border-top-color:var(--navy);box-shadow:0 2px 8px rgba(0,40,90,.12)}
+.welcome .n{font-weight:700;color:var(--navy)}.welcome p{margin:6px 0 10px}
+@media (max-width:800px){.welcome{grid-template-columns:1fr}}
+.prog{display:inline-block;width:70px;height:6px;background:var(--line);border-radius:3px;vertical-align:middle;margin-right:6px}
+.prog i{display:block;height:6px;background:#1f8a4c;border-radius:3px}
+.donext .then{margin-top:6px}.donext .then a{margin-right:10px}
+.hint{background:#eef4fb;border-radius:6px;padding:8px 10px}
