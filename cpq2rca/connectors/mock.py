@@ -186,6 +186,9 @@ class FolderConnector(Connector):
                 raise RuntimeError("Salesforce API error 400: [{\"message\":\"Property 'isVersioned' not valid in "
                                    "version 62.0\",\"errorCode\":\"FIELD_INTEGRITY_EXCEPTION\"}]")
             ins = [p for p in md["decisionTableParameters"] if p["usage"] == "INPUT"]
+            if not any(p.get("operator") == "Equals" and p.get("isRequired") for p in ins):  # as live
+                raise RuntimeError("Salesforce API error 400: Select Required Input as the column type and Equals "
+                                   "as the operator for at least one column.")
             if any(p.get("operator") not in ("Equals", "NotEquals", "GreaterOrEqual", "GreaterThan", "LessOrEqual",
                                               "LessThan") for p in ins):
                 raise RuntimeError("Salesforce API error 400: invalid operator")

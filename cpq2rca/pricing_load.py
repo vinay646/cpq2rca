@@ -1341,8 +1341,9 @@ def build_lookup_table(it: dict, n: int, tags: dict, ctx: dict, ds, products: di
 
 
 def table_metadata(spec: dict) -> dict:
+    # the org requires at least one Equals column marked required (e.g. the product)
     params = [{"dataType": c["dataType"], "fieldName": c["name"], "fieldPath": c["name"], "isGroupByField": False,
-               "isRequired": False, "usage": "INPUT", "operator": c["operator"], "sequence": i}
+               "isRequired": c["operator"] == "Equals", "usage": "INPUT", "operator": c["operator"], "sequence": i}
               for i, c in enumerate(spec["inputs"], 1)]
     params += [{"dataType": dt, "fieldName": nm, "fieldPath": nm, "isGroupByField": False, "isRequired": False,
                 "usage": "OUTPUT"} for nm, dt in (("AdjustmentType", "String"), ("AdjustmentValue", "Number"),
