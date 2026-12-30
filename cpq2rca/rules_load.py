@@ -20,7 +20,8 @@ Translated automatically:
   Selection rule, Show / Enable (and the visibility part of Enable & Add / Show & Add)
                                           rule(!(conditions), "hide"|"disable", ...)
 Conditions translated: option product code (equals / not equals), option quantity of that
-product, and summary variables that sum or count option quantity filtered by product code.
+product, and summary variables over component quantity filtered by one product (code or name):
+Sum compares the quantity; Count is exact for "selected or not" tests (0 / 1), else manual.
 
 Not translated (listed with the reason, to rebuild by hand): conditions on quote, quote line or
 configuration-attribute fields (need context tags), filter rules, quote-scope rules not tied to a
@@ -104,6 +105,12 @@ class Bundle:
         self.by_product = defaultdict(list)
         for oid, (r, t, o) in self.rel.items():
             self.by_product[o["SBQQ__OptionalSKU__c"]].append((r, t, o))
+        self.by_name = defaultdict(list)  # product name, also "CODE Name" as CPQ's option name formula shows it
+        for oid, (r, t, o) in self.rel.items():
+            p = products[o["SBQQ__OptionalSKU__c"]]
+            for k in {(p.get("Name") or "").lower(), f"{p.get('ProductCode') or ''} {p.get('Name') or ''}".strip().lower()}:
+                if k:
+                    self.by_name[k].append((r, t, o))
 
     def type_of(self, pid, products) -> str:
         if pid not in self.types:
@@ -119,6 +126,48 @@ class Bundle:
 def _qty_expr(rels: list) -> str:
     parts = [f"{r}[{t}]" for r, t, _ in rels]
     return parts[0] if len(parts) == 1 else "(" + " + ".join(parts) + ")"
+
+
+SV_QTY = {"SBQQ__Quantity__c", "Quantity"}
+SV_BY = {"SBQQ__ProductCode__c": "by_code", "ProductCode": "by_code", "SBQQ__ProductName__c": "by_name",
+         "Name": "by_name", "ProductName": "by_name"}
+
+
+def _summary_condition(v: dict | None, op: str, val, b: Bundle) -> tuple[str | None, str]:
+    """Summary variable over component quantity, filtered by one product (code or name):
+    Sum  -> the quantity of that component;
+    Count -> how many lines of it: exact for 0 / 1 tests (selected or not), else left for manual rebuild."""
+    if not v:
+        return None, "summary variable not extracted"
+    name = v.get("Name") or "summary variable"
+    fn = (v.get("SBQQ__AggregateFunction__c") or "").lower()
+    by = SV_BY.get(v.get("SBQQ__FilterField__c") or "")
+    if v.get("SBQQ__AggregateField__c") not in SV_QTY or not by \
+            or (v.get("SBQQ__Operator__c") or "").lower() != "equals" or v.get("SBQQ__CombineWith__c"):
+        return None, f"summary variable '{name}' aggregates something other than component quantity by product"
+    rels = getattr(b, by).get(str(v.get("SBQQ__FilterValue__c") or "").strip().lower())
+    n = _num(val)
+    if not rels or n is None:
+        return None, f"summary variable '{name}': product {v.get('SBQQ__FilterValue__c')} is not a component of " \
+                     "this bundle"
+    scope = v.get("SBQQ__TargetObject__c") or ""
+    note = "" if scope == "Product Option" and (v.get("SBQQ__Scope__c") or "Quote") != "Quote" else \
+        "CPQ counted the whole quote; the model counts this bundle"
+    qty = _qty_expr(rels)
+    if fn == "sum":
+        return f"{qty} {op} {n}", note
+    if fn != "count":
+        return None, f"summary variable '{name}' uses {fn}"
+    # count of matching lines: > 0 exactly when the component is selected (quantity > 0)
+    selected, none = f"{qty} > 0", f"{qty} == 0"
+    exact = {("==", 0): none, ("<=", 0): none, ("<", 1): none, ("!=", 0): selected, (">", 0): selected,
+             (">=", 1): selected}
+    if len(rels) == 1:
+        exact.update({("==", 1): selected, ("!=", 1): none})
+    expr = exact.get((op, n))
+    if not expr:
+        return None, f"summary variable '{name}' counts lines and is compared with {val}: rebuild by hand"
+    return expr, note
 
 
 def _condition(c: dict, b: Bundle, svars: dict, rule_conds: list) -> tuple[str | None, str]:
@@ -145,25 +194,8 @@ def _condition(c: dict, b: Bundle, svars: dict, rule_conds: list) -> tuple[str |
         if not rels or _num(val) is None:
             return None, "option quantity without a product code condition"
         return f"{_qty_expr(rels)} {op} {_num(val)}", ""
-    if obj == "Summary Variable":
-        v = svars.get(c.get("SBQQ__TestedVariable__c"))
-        if not v:
-            return None, "summary variable not extracted"
-        fn = (v.get("SBQQ__AggregateFunction__c") or "").lower()
-        if v.get("SBQQ__AggregateField__c") != "SBQQ__Quantity__c" \
-                or v.get("SBQQ__FilterField__c") != "SBQQ__ProductCode__c" \
-                or (v.get("SBQQ__Operator__c") or "").lower() != "equals" or v.get("SBQQ__CombineWith__c"):
-            return None, f"summary variable '{v.get('Name')}' aggregates something other than component quantity " \
-                         "by product code"
-        if fn != "sum":
-            return None, f"summary variable '{v.get('Name')}' uses {fn}"
-        rels = b.by_code.get(str(v.get("SBQQ__FilterValue__c") or "").lower())
-        if not rels or _num(val) is None:
-            return None, f"summary variable '{v.get('Name')}': product {v.get('SBQQ__FilterValue__c')} is not a " \
-                         "component of this bundle"
-        scope = v.get("SBQQ__TargetObject__c") or ""
-        note = "" if scope == "Product Option" else " (CPQ summed the whole quote; the model sums this bundle)"
-        return f"{_qty_expr(rels)} {op} {_num(val)}", note.strip()
+    if obj == "Summary Variable" or c.get("SBQQ__TestedVariable__c"):
+        return _summary_condition(svars.get(c.get("SBQQ__TestedVariable__c")), op, val, b)
     if obj == "Configuration Attributes" or c.get("SBQQ__TestedAttribute__c"):
         from .attributes import cml_value
         if not field and c.get("SBQQ__TestedAttribute__c"):
