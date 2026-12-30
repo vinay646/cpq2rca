@@ -16,7 +16,8 @@ Sources: Salesforce Labs revenue-cloud-foundations, skills pricing-setup/price-a
 pricing-procedures/elements/*.md, decision-tables/lifecycle-and-refresh.md (Release 264, API v68.0).
 
 Bounds: a CPQ tier's upper bound is exclusive, a Revenue Cloud tier's is inclusive, so whole-number upper
-bounds become upper - 1 (CPQ 1-100, 100-500, 500- -> Revenue Cloud 1-99, 100-499, 500-).
+bounds become upper - 1 (CPQ 1-100, 100-500, 500- -> Revenue Cloud 1-99, 100-499, 500-). A schedule with any
+decimal bound (usage or storage quantities) cannot be converted exactly and is listed for manual rebuild.
 """
 
 from __future__ import annotations
@@ -130,6 +131,16 @@ def plan_schedules(ds) -> dict:
         if not ts:
             skipped.append({"source": src, "reason": "has no tiers"})
             continue
+        bounds = [_num(t.get(f)) for t in ts for f in ("SBQQ__LowerBound__c", "SBQQ__UpperBound__c")]
+        if any(isinstance(b, float) for b in bounds):
+            # Revenue Cloud bounds are inclusive, CPQ's upper bounds exclusive: whole numbers convert exactly
+            # (upper - 1), decimal quantities (usage, storage) do not: adjacent tiers would overlap at the
+            # shared bound. Not guessed: the schedule is left for a person to rebuild.
+            skipped.append({"source": src, "reason": "decimal tier bounds (e.g. "
+                            + next(str(b) for b in bounds if isinstance(b, float)) + "): CPQ upper bounds are "
+                            "exclusive and Revenue Cloud's inclusive, so the tiers cannot be converted exactly. "
+                            "Rebuild this schedule by hand"})
+            continue
         for t in ts:
             lo, hi = _num(t.get("SBQQ__LowerBound__c")), _num(t.get("SBQQ__UpperBound__c"))
             if t.get("SBQQ__Price__c") is not None:
@@ -141,11 +152,9 @@ def plan_schedules(ds) -> dict:
             if val is None:
                 notes.append(f"{t.get('Name')}: no discount value, skipped")
                 continue
-            lo = max(1, lo or 0)
-            if hi is not None and isinstance(hi, int):
+            lo = max(1, lo or 0)  # whole-number quantities: CPQ's 0 lower bound starts at 1
+            if hi is not None:
                 hi -= 1
-            elif hi is not None:
-                notes.append(f"{t.get('Name')}: fractional upper bound {hi} kept (Revenue Cloud bounds are inclusive)")
             rows.append({"name": t.get("Name"), "LowerBound": lo, "UpperBound": hi, "TierType": ttype,
                          "TierValue": val})
         out.append({"id": s["Id"], "name": s.get("Name"), "source": src, "method": method,
@@ -582,6 +591,69 @@ def procedures(conn) -> list[dict]:
     out.sort(key=lambda s: (s["ours"], not s["active_version"], "default" not in (s.get("ApiName") or "").lower(),
                             s.get("ApiName") or ""))
     return out
+
+
+PLAN_OBJECTS = ("ProcedurePlanDefinition", "ProcedurePlanDefinitionVersion", "ProcedurePlanSection",
+                "ProcedurePlanOption", "ProcedurePlanCriterion")
+
+
+def procedure_plans(conn, run_dir: Path) -> dict:
+    """Read-only: can this org route quotes to a pricing procedure through a procedure plan (records, an API)
+    instead of Revenue Settings (a Setup page with no API, driven in a browser)? Reports which plan objects the
+    org has, how many records, their fields, and whether a plan already points at a pricing procedure or our copy."""
+    res = {"action": "check-plans", "at": _now(), "objects": {}, "errors": [], "uses_pricing_procedure": False,
+           "uses_our_copy": False}
+    procs = procedures(conn)
+    proc_keys = {k for p in procs for k in (p.get("Id"), p.get("ApiName")) if k}
+    ours = {k for p in procs if p["ours"] for k in (p.get("Id"), p.get("ApiName")) if k}
+    for obj in PLAN_OBJECTS:
+        try:
+            fields = sorted(conn.describe_fields(obj))
+        except ObjectNotFound:
+            res["objects"][obj] = {"available": False}
+            continue
+        except Exception as e:  # noqa: BLE001 - one object must not stop the probe
+            res["objects"][obj] = {"available": False}
+            res["errors"].append(f"{obj}: {str(e)[:200]}")
+            continue
+        info = {"available": True, "fields": fields, "records": None}
+        try:  # read only plain fields: text, ids, flags (long text and compound fields are left out)
+            safe = [f for f in fields if f in ("Id", "DeveloperName", "MasterLabel", "Name", "IsActive", "Status",
+                                               "PrimaryObject", "ProcessType", "SectionType", "ResolutionType",
+                                               "Sequence", "Priority", "ExpressionSetDefinitionId",
+                                               "ExpressionSetApiName", "ExpressionSetId", "ProcedurePlanSectionId",
+                                               "ProcedurePlanDefinitionId", "ProcedurePlanDefinitionVersionId",
+                                               "ProcedurePlanVersionId", "SubSectionType", "EffectiveFrom",
+                                               "EffectiveTo", "ContextDefinition", "DefaultSequence")
+                    or f.endswith("Id")]
+            recs = conn.query_all(obj, safe or ["Id"])
+            info["records"] = len(recs)
+            vals = {str(v) for r in recs for v in r.values() if v}
+            if vals & proc_keys or any("pricing" in v.lower() for r in recs for k, v in r.items()
+                                       if isinstance(v, str) and k in ("SectionType", "SubSectionType")):
+                res["uses_pricing_procedure"] = True
+            if vals & ours:
+                res["uses_our_copy"] = True
+        except Exception as e:  # noqa: BLE001
+            res["errors"].append(f"{obj} records: {str(e)[:200]}")
+        res["objects"][obj] = info
+    have = res["objects"].get("ProcedurePlanDefinition", {})
+    if not have.get("available"):
+        res["verdict"] = ("Procedure plans are not available in this org: Revenue Settings (the browser step) stays "
+                          "the way to choose the pricing procedure.")
+    elif not have.get("records"):
+        res["verdict"] = ("Procedure plans are available but none is set up: a plan could choose the pricing procedure "
+                          "through records instead of the Revenue Settings page. Worth a live test before relying on it.")
+    else:
+        res["verdict"] = (f"{have['records']} procedure plan(s) set up"
+                          + (", one already points at a pricing procedure" if res["uses_pricing_procedure"] else "")
+                          + (" (our copy)" if res["uses_our_copy"] else "")
+                          + ": quotes may follow the plan rather than Revenue Settings. Check which one wins before "
+                            "switching procedures.")
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "procedure_plans.json").write_text(json.dumps(res, indent=1, default=str))
+    return res
 
 
 def inspect(conn) -> dict:

@@ -3,6 +3,7 @@ custom-field inventory and the dependency graph."""
 
 from __future__ import annotations
 
+import logging
 from collections import Counter, defaultdict
 
 import networkx as nx
@@ -10,6 +11,8 @@ import networkx as nx
 from . import explain, rca_fields, transactions
 from .catalog import BY_NAME, CATEGORY_ORDER, RCA_OBJECT, REQUIRED_PARENTS, SCHEMA_OBJECTS, TWIN_PAIRS
 from .model import Dataset, field_label
+
+log = logging.getLogger(__name__)
 
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}
 
@@ -150,6 +153,7 @@ def findings(ds: Dataset, items: list[dict], readiness: dict | None = None) -> l
                                 "Check the integration user's access and re-run."))
 
     out.extend(_currency_findings(ds))
+    out.extend(_merged_model_findings(ds))
     out.sort(key=lambda f: SEVERITY_ORDER[f["severity"]])
     return out
 
@@ -428,3 +432,22 @@ def summary(ds: Dataset, items: list[dict], fnds: list[dict]) -> dict:
         "products": len(ds.get("Product2")),
         "active_products": sum(1 for p in ds.get("Product2") if p.get("IsActive") is not False),
     }
+
+
+def _merged_model_findings(ds: Dataset) -> list[dict]:
+    """Bundles whose rules use the same component products end up in one constraint model (Revenue Cloud allows a
+    product in one active model). Many bundles in one model: worth testing early."""
+    try:
+        from .rules_load import MERGE_WARN, translate
+        models = translate(ds)["models"]
+    except Exception as e:  # noqa: BLE001 - the assessment must not fail on the rule translation
+        log.debug("Rule translation for findings failed: %s", e)
+        return []
+    big = [m for m in models if len(m.get("parts") or []) > MERGE_WARN]
+    if not big:
+        return []
+    return [_finding("Medium", "Product Rules", f"{len(big)} constraint model(s) combine more than {MERGE_WARN} bundles",
+                     "Bundles whose rules use the same component products must share one constraint model in "
+                     "Revenue Cloud. A large model loads more slowly in the configurator and is harder to test.",
+                     [f"{m['api_name']} ({len(m['parts'])} bundles)" for m in big],
+                     "Test these bundles in the configurator first; consider taking shared add-ons out of the rules.")]

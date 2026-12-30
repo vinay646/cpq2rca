@@ -121,7 +121,8 @@ def main(argv=None):
     p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
                                        "(plan / apply / rollback / inspect)")
     p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate",
-                                      "use-copy", "use-original", "settings", "check-revision", "probe-revision", "check-context"])
+                                      "use-copy", "use-original", "settings", "check-revision", "probe-revision", "check-context",
+                                      "check-plans"])
     p.add_argument("--force", action="store_true",
                    help="activate / use-copy even though no passing price test followed the last pricing load")
     p.add_argument("--out", required=True)
@@ -181,6 +182,9 @@ def main(argv=None):
         out = Path(args.out)
         s = rules_load.write_plan(Dataset(out, use_mapping=True), out, logo=args.logo)
         print(f"Product rules: {s['models']} constraint model(s) | rules {s['counts']} -> {out / 'rules'}")
+        if s["warnings"]:
+            print(f"  warning: {s['warnings']} model(s) merge more than {rules_load.MERGE_WARN} bundles "
+                  "(see the plan's Models sheet)")
         plan = json.loads((out / "rules" / "plan.json").read_text())
         why = Counter(re.sub(r"'[^']*'|\b[A-Z0-9][A-Z0-9_-]{2,}\b", "X", n)  # reasons without names or codes
                       for it in [i for m in plan["all_models"] for i in m["items"]] + plan["unplaced"]
@@ -256,6 +260,17 @@ def main(argv=None):
                       f"{len(x['rules'])} rule(s)) -> tag {x['tag']} via {x['how']}; on context {x['on_context']} "
                       f"node {x['node']} attr {x['attribute']} tags {x['tags_on_attribute']}; filled from "
                       f"{x['filled_from']}; field in RCA {x['field_in_rca']}")
+            for e in r["errors"]:
+                print(f"  error: {e}")
+            return
+        if args.action == "check-plans":  # read-only; prints object names, counts and field names, no values
+            r = pricing_load.procedure_plans(make_connector(args.target), out)
+            for obj, i in r["objects"].items():
+                print(f"  {obj}: " + (f"available, {i.get('records')} record(s); fields {', '.join(i['fields'])}"
+                                      if i.get("available") else "not in this org"))
+            print(f"Procedure plans: uses a pricing procedure {r['uses_pricing_procedure']}, uses our copy "
+                  f"{r['uses_our_copy']}, errors {len(r['errors'])}")
+            print(f"  {r['verdict']}")
             for e in r["errors"]:
                 print(f"  error: {e}")
             return

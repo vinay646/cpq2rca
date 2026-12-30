@@ -375,8 +375,31 @@ def translate(ds) -> dict:
     counts = defaultdict(int)
     for it in [i for m in models for i in m["items"]] + unplaced:
         counts[it["status"]] += 1
-    return {"models": _group([m for m in models if any(i["cml"] for i in m["items"])], built),
-            "all_models": models, "unplaced": unplaced, "counts": dict(counts)}
+    grouped = _group([m for m in models if any(i["cml"] for i in m["items"])], built)
+    return {"models": grouped, "all_models": models, "unplaced": unplaced, "counts": dict(counts),
+            "warnings": [f"{m['api_name']}: {m['warning']}" for m in grouped if m.get("warning")]}
+
+
+MERGE_WARN = 5  # more bundles than this in one model: warn (slower configurator, harder to test)
+
+
+def merged_api_name(bundles: list[str], ids: list[str]) -> str:
+    """API name of a model several bundles share: the bundle names joined while that fits in 70 characters
+    (unchanged from earlier loads), else the first bundle, the count and a short hash of the CPQ bundle ids, so
+    two different groups can never get the same name by truncation."""
+    import hashlib
+    api = "CPQ_" + "_".join(_ident(b) for b in bundles)
+    if len(api) <= 70:
+        return api
+    h = hashlib.sha1(",".join(sorted(ids)).encode()).hexdigest()[:8].upper()
+    tail = f"_PLUS{len(bundles) - 1}_{h}"
+    return ("CPQ_" + _ident(bundles[0]))[:70 - len(tail)] + tail
+
+
+def merge_warning(n: int) -> str:
+    return (f"{n} bundles share this constraint model because their rules use the same component products "
+            "(Revenue Cloud allows a product in one active model only). A large model loads more slowly in the "
+            "configurator: test it with the biggest bundle, or take shared add-ons out of the rules.")
 
 
 def _group(models: list, built: dict) -> list:
@@ -396,9 +419,10 @@ def _group(models: list, built: dict) -> list:
         if len(g) == 1:
             out.append({**g[0], "parts": parts})
             continue
-        api = "CPQ_" + "_".join(_ident(m["bundle"]) for m in g)
+        api = merged_api_name([m["bundle"] for m in g], [m["bundle_id"] for m in g])
         out.append({"bundle_id": g[0]["bundle_id"], "bundle": " + ".join(m["bundle"] for m in g),
-                    "bundle_name": " + ".join(m["bundle_name"] or "" for m in g), "api_name": api[:70],
+                    "warning": merge_warning(len(g)) if len(g) > MERGE_WARN else "",
+                    "bundle_name": " + ".join(m["bundle_name"] or "" for m in g), "api_name": api,
                     "type": g[0]["type"], "relations": [r for m in g for r in m["relations"]],
                     "items": [i for m in g for i in m["items"]], "parts": parts,
                     "cml": _model_text([built[m["bundle_id"]] for m in g])})
@@ -609,7 +633,7 @@ def write_plan(ds, run_dir: Path, logo=None) -> dict:
     for m in tr["models"]:
         (out / f"{m['api_name']}.cml").write_text(m["cml"])
     _workbook(tr, out / "Product_Rules_Plan.xlsx", logo)
-    return {"models": len(tr["models"]), "counts": tr["counts"]}
+    return {"models": len(tr["models"]), "counts": tr["counts"], "warnings": len(tr["warnings"])}
 
 
 def _workbook(tr: dict, path: Path, logo=None) -> None:
@@ -641,6 +665,7 @@ def _workbook(tr: dict, path: Path, logo=None) -> None:
     rows += [("(no bundle)", it["source"], it["kind"], it["status"], "", "\n".join(it["notes"])) for it in tr["unplaced"]]
     _sheet(wb, "Rules", ["Bundle", "CPQ rule", "Type", "Status", "Revenue Cloud CML", "Notes"], rows,
            [14, 40, 12, 12, 70, 60])
-    _sheet(wb, "Models", ["Bundle", "Constraint model API name", "CML"],
-           [(m["bundle"], m["api_name"], m["cml"]) for m in tr["models"]], [14, 26, 120])
+    _sheet(wb, "Models", ["Bundle", "Constraint model API name", "Bundles", "Warning", "CML"],
+           [(m["bundle"], m["api_name"], len(m.get("parts") or [1]), m.get("warning", ""), m["cml"])
+            for m in tr["models"]], [14, 26, 9, 40, 120])
     wb.save(path)

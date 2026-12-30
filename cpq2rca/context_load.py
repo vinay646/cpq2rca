@@ -18,6 +18,7 @@ it can be run again. The fields are kept too (they may already hold data).
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -43,6 +44,8 @@ TYPES = {
 }
 TEXT = ({"type": "Text", "length": 255}, "STRING")  # strings and picklists (values are not copied)
 
+
+PERM_RETRIES, PERM_PAUSE = 3, 2  # new fields: retry their access grants (metadata cache lag)
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -179,9 +182,20 @@ def _ensure_access(conn, fields: list[str], res: dict) -> None:
             if fp.get("ParentId") == ps_id}
     new = [{"ParentId": ps_id, "SobjectType": f.split(".")[0], "Field": f, "PermissionsRead": True,
             "PermissionsEdit": True} for f in fields if f not in have]
-    for r, rec in zip(conn.create("FieldPermissions", new) if new else [], new):
-        if not r.get("success", True):
-            res["errors"].append(f"access to {rec['Field']}: {r.get('errors')}"[:300])
+    # A field created a moment ago can be refused for a second or two ("bad value for restricted picklist
+    # field" on FieldPermissions.Field) until Salesforce's metadata cache catches up: retry those, with a pause.
+    fresh = any(c.get("type") == "CustomField" for c in res["created"])
+    for attempt in range(PERM_RETRIES + 1):
+        failed = []
+        for r, rec in zip(conn.create("FieldPermissions", new) if new else [], new):
+            if not r.get("success", True):
+                failed.append((rec, r))
+        if not failed or not fresh or attempt == PERM_RETRIES:
+            break
+        time.sleep(PERM_PAUSE * (attempt + 1))
+        new = [rec for rec, _ in failed]
+    for rec, r in failed:
+        res["errors"].append(f"access to {rec['Field']}: {r.get('errors')}"[:300])
     uid = _user_id(conn)
     if uid and not any(a.get("PermissionSetId") == ps_id and a.get("AssigneeId") == uid
                        for a in _q(conn, "PermissionSetAssignment", ["Id", "PermissionSetId", "AssigneeId"])):

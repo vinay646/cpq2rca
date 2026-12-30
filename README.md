@@ -184,7 +184,12 @@ Read-only checks: which procedure quotes use, the pricing context (each rule fie
 fills it), and the renewal price increase step. Buttons that change the org need the step's confirmation box.
 Revenue Settings has no API, so the server running the app needs `pip install 'cpq2rca[browser]'` and
 `python -m playwright install chromium`; without them the app says so and changes nothing. Rollback switches quotes
-back to the org's procedure before deleting the copy, and stops if it cannot read Revenue Settings.
+back to the org's procedure before deleting the copy, and stops if it cannot read Revenue Settings. The switch reads
+the setting before and after a page reload and keeps screenshots in `runs/<run>/pricing/revenue_settings/`.
+
+**Procedure plans?** (read-only, `cpq2rca pricing check-plans`): whether the org has procedure plans, which choose
+a pricing procedure through records (an API) instead of the Revenue Settings page, how many are set up, and whether
+one already points at a pricing procedure or the copy. Result in `pricing/procedure_plans.json`.
 
 ## Web UI security
 
@@ -430,7 +435,8 @@ cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
   adjustment schedule: Range schedules on the org's Range schedule (the shipped *Standard Price Adjustment
   Tier* first, which the Volume Discount element reads), Slab schedules on a Slab schedule (created if the org
   has none; a Tier Discount element must read it). CPQ upper bounds are exclusive, Revenue Cloud's inclusive,
-  so whole-number upper bounds drop by one. Tiers get the product's selling model and an effective date of
+  so whole-number upper bounds drop by one. A schedule with any decimal bound (usage or storage quantities)
+  cannot be converted exactly (adjacent tiers would overlap) and is listed for manual rebuild. Tiers get the product's selling model and an effective date of
   2000-01-01. The schedule is left inactive (tier writes fail on an active schedule; inactive schedules still
   price, per Salesforce Labs' measurement). The tier decision tables are refreshed after create and rollback.
   Rollback deletes tiers on products the tool created and schedules it created.

@@ -301,3 +301,16 @@ def test_count_summary_variables_by_product_name():
     assert "whole quote" in _summary_condition(v, "!=", "0", B())[1]
     assert _summary_condition(dict(v, SBQQ__AggregateFunction__c="Sum"), ">=", "3", B())[0] == "training[TRAIN] >= 3"
     assert _summary_condition(dict(v, SBQQ__FilterValue__c="Other"), "==", "1", B())[0] is None
+
+
+def test_merged_models_get_unique_short_names_and_a_warning():
+    from cpq2rca import rules_load as rl
+
+    few = rl.merged_api_name(["BND-A", "BND-B"], ["a1", "b1"])
+    assert few == "CPQ_" + rl._ident("BND-A") + "_" + rl._ident("BND-B")  # short joins keep the earlier name
+    many = [f"PLATFORM-BUNDLE-{i:02d}" for i in range(12)]
+    one = rl.merged_api_name(many, [f"id{i}" for i in range(12)])
+    other = rl.merged_api_name(many[:11] + ["PLATFORM-BUNDLE-99"], [f"id{i}" for i in range(11)] + ["idX"])
+    assert len(one) <= 70 and len(other) <= 70 and one != other  # truncation can no longer collide
+    assert one.startswith("CPQ_" + rl._ident(many[0])[:20]) and "_PLUS11_" in one
+    assert "6 bundles share" in rl.merge_warning(6)
