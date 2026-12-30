@@ -270,6 +270,11 @@ def rules(conn, ds, run_dir: Path, target_label: str = "", logo=None) -> dict:
         c.add("Constraint models", label, "Product associations (types and ports)", len(want),
               len(want & have), not miss, ("missing: " + ", ".join(miss)) if miss else "")
         text = text_of((active or (vs[0] if vs else {})).get("ApiName"))
+        c.add("Constraint models", label, "Model text readable", "yes",
+              f"{len(text)} characters" if text else "no", None if not text else True,
+              "" if text else "the org did not return the model text: rule checks are skipped")
+        if text and "constraint(" not in text and "type " not in text:
+            errors.append(f"Model text of a model does not look like CML (starts {text[:12]!r}...)")
         for it in m["items"]:
             if it["status"] not in ("Translated", "Partly"):
                 c.add("Rules", f"{label}: {it['source']}", "Rule in the model", "manual", "not translated", None,

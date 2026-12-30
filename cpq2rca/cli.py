@@ -156,8 +156,12 @@ def main(argv=None):
         print(f"Verify {args.area}: {s['verdict']} | passed {s['passed']} failed {s['failed']} -> {out / args.area}")
         for a, v in s["by_area"].items():
             print(f"  {a}: {v}")
-        for (a, chk), n in Counter((x["area"], x["check"]) for x in r["checks"] if x["ok"] is False).most_common(15):
-            print(f"  failed ({n}x) {a}: {chk}")  # check names only: no product codes or values in logs
+        for (a, chk, why), n in Counter((x["area"], x["check"], x["found"] if x["found"] in ("yes", "no", "model text not readable")
+                                         else "differs") for x in r["checks"] if x["ok"] is False).most_common(15):
+            print(f"  failed ({n}x) {a}: {chk} (found: {why})")  # no product codes or values in logs
+        for x in r["checks"]:
+            if x["check"] == "Model text readable":
+                print(f"  model text readable: {x['found'] if x['found'] == 'no' else 'yes, ' + x['found']}")
         for e in r["errors"]:
             print(f"  note: {re.sub(r'of [A-Za-z0-9_]+', 'of a model', e)}")
         if s["failed"]:
