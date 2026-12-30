@@ -312,3 +312,14 @@ def test_revision_probe_leaves_nothing_behind(work):
     r = pricing_load.revision_probe(conn, work)
     assert r["reordered"] and r["accepted"] is False and "ValidStartDate" in r["error"]  # practice org refuses
     assert {p["ApiName"] for p in pricing_load.procedures(conn)} == before
+
+
+def test_context_check_lists_rule_fields(work):
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    add_live_like_rule(work)
+    r = pricing_load.context_check(conn, Dataset(work), work)
+    by = {x["cpq_field"]: x for x in r["fields"]}
+    assert "SBQQ__ProductCode__c" in by and by["SBQQ__ProductCode__c"]["tag"] == "ItemProductCode"
+    assert by["SBQQ__ProductCode__c"]["how"] == "built-in"
+    assert any(x["custom"] for x in r["fields"])  # e.g. Employee_Count__c from the live-like rule
