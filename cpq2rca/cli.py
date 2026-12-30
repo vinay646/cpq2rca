@@ -215,6 +215,8 @@ def main(argv=None):
             print(f"Context check: {r.get('context')} for {r.get('procedure')}; {r.get('counts')}; "
                   f"mappings {r.get('mappings')}; errors {len(r['errors'])}")
             print(f"  ctx info: {r.get('context_info')} missing fields {r.get('missing_fields')}")
+            for o, fs in (r.get("available") or {}).items():
+                print(f"  ctx fields of {o}: {fs}")
             for x in r["fields"]:
                 print(f"  ctx field {x['cpq_field']} ({x['cpq_object'] or 'quote or line'}; {', '.join(x['use'])}; "
                       f"{len(x['rules'])} rule(s)) -> tag {x['tag']} via {x['how']}; on context {x['on_context']} "
