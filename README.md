@@ -224,7 +224,7 @@ cpq2rca serve --host 0.0.0.0 --port 8080                     # behind an HTTPS r
 | `SF_OAUTH_CLIENT_SECRET` | Only if the app requires a secret |
 | `SF_OAUTH_CALLBACK_URL` | Must match the app's callback URL exactly |
 | `CPQ2RCA_SECRET_KEY` | Signs session cookies. Without it, testers must reconnect after every restart |
-| `CPQ2RCA_ALLOWED_USERS` | Usernames or emails, `@domains` or org IDs allowed to connect. **If unset, any Salesforce user can connect** |
+| `CPQ2RCA_ALLOWED_USERS` | Usernames or emails, `@domains` or org IDs allowed to connect. **If unset, nobody can connect** (default-deny); `*` lets any Salesforce user connect |
 | `CPQ2RCA_WEB_PASSWORD` | Admin password for `/admin`; admins see every run and can use all sources |
 | `CPQ2RCA_TESTER_AI` | `true` to let testers use AI polish (uses your API key) |
 

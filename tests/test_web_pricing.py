@@ -1,6 +1,5 @@
 """The pricing go-live flow in the web app, on the practice org: create, test, activate, check, use for quotes."""
 import json
-import shutil
 import time
 
 import pytest
@@ -49,6 +48,15 @@ def test_pricing_go_live_flow_in_the_app(app_run):
     assert not (runs / "demo" / "pricing" / "procedure_activate.json").exists()
     j = act("pricing_test", confirm="yes")
     assert j["status"] in ("done", "failed") and "sample line(s) match CPQ" in j["log"][0], j
+    # activating (and using the copy for quotes) needs a passing price test since the last pricing load
+    tested = json.loads((runs / "demo" / "pricing" / "procedure_test.json").read_text())
+    if not (tested["lines"] and all(x["verdict"].startswith("match") for x in tested["lines"]) and not tested["errors"]):
+        r = c.post("/run/demo/action/pricing_activate", data={"confirm": "yes"}, headers={"Origin": "http://localhost"},
+                   follow_redirects=True)
+        assert "Test prices first" in r.get_data(as_text=True)
+        assert not (runs / "demo" / "pricing" / "procedure_activate.json").exists()
+        tested.update(errors=[], lines=[{"verdict": "match", "product": "X"}])  # as if every line matched
+        (runs / "demo" / "pricing" / "procedure_test.json").write_text(json.dumps(tested))
     j = act("pricing_activate", confirm="yes")
     assert j["status"] == "done" and "active = True" in j["log"][0], j
     assert "&#10003;</span> <b>Activate the copy" in c.get("/run/demo/steps").get_data(as_text=True)

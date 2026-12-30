@@ -702,7 +702,7 @@ def analyse_qcp(code: str) -> dict:
     writes = sorted(set(re.findall(r"record\[['\"](\w+)['\"]\]\s*=(?!=)", code)))
     reads = sorted(set(re.findall(r"\b(\w+__c)\b", code)) - set(writes))
     queries = re.findall(r"conn\.query\(\s*[\"'`](.+?)[\"'`]", code)
-    loc = len([l for l in code.splitlines() if l.strip() and not l.strip().startswith(("//", "*", "/*"))])
+    loc = len([ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith(("//", "*", "/*"))])
     return {"hooks": hooks, "writes": writes, "reads": reads, "queries": queries, "loc": loc,
             "callouts": bool(re.search(r"conn\.(apex|requestPost|request)\b", code))}
 

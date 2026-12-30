@@ -448,6 +448,7 @@ def create_app(runs_dir="runs", password: str | None = None,
                     "pricing_check_revision": "Check the renewal price increase step",
                     "pricing_rollback": "Roll back the pricing",
                     "reconcile": "Reconcile"}
+    PRICING_GATED = {"pricing_activate", "pricing_use_copy"}  # only after a passing price test
     # pricing_test switches an inactive copy on for the test, then off again: it changes the org briefly
     WRITES = {"catalog_apply", "catalog_rollback", "rules_apply", "rules_rollback", "pricing_apply",
               "pricing_rollback", "pricing_test", "pricing_activate", "pricing_deactivate", "pricing_use_copy",
@@ -550,6 +551,12 @@ def create_app(runs_dir="runs", password: str | None = None,
         if action in WRITES and request.form.get("confirm") != "yes":
             flash("Tick the confirmation box to change the Revenue Cloud org.")
             return redirect(url_for("steps_page", name=name))
+        if action in PRICING_GATED:
+            from ..steps import pricing_stages
+            if not pricing_stages(base)["test_ok"]:
+                flash("Test prices first: the copy can be activated and used for quotes only after a price test "
+                      "since the last pricing load matched CPQ on every line.")
+                return redirect(url_for("steps_page", name=name))
         running = read_action(name)
         if running and running.get("status") == "running":
             flash("Another step is still running.")
