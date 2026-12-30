@@ -65,6 +65,9 @@ def create(run_dir: Path) -> Path:
         "ExpressionSetConstraintObj": [{"Id": "x", "ExpressionSetId": "", "ReferenceObjectId": "",
                                         "ConstraintModelTag": "", "ConstraintModelTagType": ""}],
         "Account": [], "Order": [], "OrderItem": [], "Asset": [], "Quote": [], "QuoteLineItem": [],
+        "PricingRecipeTableMapping": [{"Id": "x", "PricingRecipeId": "", "LookupTableId": "",
+                                       "PricingComponentType": ""}],
+        "ContentVersion": [{"Id": "x", "Title": "", "PathOnClient": "", "VersionData": "", "ContentDocumentId": ""}],
     }
     fields = {}
     for obj, recs in data.items():
@@ -75,6 +78,8 @@ def create(run_dir: Path) -> Path:
         (d / f"{obj}.json").write_text(json.dumps(recs, indent=1))
     (d / "_fields.json").write_text(json.dumps(fields))
     _seed_pricing_procedure(d)
+    (d / "PricingRecipe.json").write_text(json.dumps([{"Id": "12GPRACTICE0001", "DeveloperName": "NGPDefaultRecipe",
+                                                        "IsActive": True}]))
     (d / "_org.json").write_text(json.dumps({"org_id": "00DPRACTICE", "org_name": "Practice Revenue Cloud org",
                                              "edition": "Practice (offline)", "is_sandbox": True}))
     return d

@@ -214,12 +214,11 @@ def main(argv=None):
             print(f"Pricing test: {len(r['lines'])} line(s), copy switched off again: {r.get('switched_off_again')}, "
                   f"errors {len(r['errors'])}")
             for ln in r["lines"]:  # no product codes or prices in logs
-                print(f"  line {ln['line']}: rule {ln['rule']}, term {ln['term']} -> {ln['verdict']}; discount set by "
+                print(f"  line {ln['line']} (quote {ln['quote']}): rule {ln['rule']}, {ln['case']} -> {ln['verdict']}; discount set by "
                       f"the rule: {ln['discount_set']}; copy price lower than base: "
                       f"{None if None in (ln['copy_net'], ln['base_net']) else ln['copy_net'] < ln['base_net']}; "
                       f"{ {k: v for k, v in ln['shape'].items() if k != 'waterfall'} }")
                 print(f"    waterfall: {ln['shape']['waterfall']}")
-            print(f"  fields (line 1): {r.get('fields')}")
             for k, v in (r.get("process_errors") or {}).items():
                 print(f"  pricing errors ({k}): {re.sub(r'01t[0-9A-Za-z]{12,15}', '01t...', v)[:600]}")
             for x in r["notes"] + r["errors"]:
@@ -239,6 +238,12 @@ def main(argv=None):
                           f"{pr.get('inserted_before')}: {pr.get('created')}")
                     for i, a in enumerate(pr.get("added") or [], 1):  # no names or values in logs
                         print(f"  added rule {i}: formula {re.sub(r'[0-9.]+', 'N', a['formula'])}")
+                    for i, t in enumerate(pr.get("tables") or [], 1):  # names and values stay out of logs
+                        print(f"  lookup table {i}: {t.get('api')} rows {t.get('rows')} (skipped {t.get('skipped_rows')}) "
+                              f"banded={t.get('banded')} done={t.get('done')} inputs={t.get('inputs')} "
+                              f"matched={len(t.get('matched') or [])}"
+                              + (f" error: {re.sub(r'01t[0-9A-Za-z]{12,15}', '01t...', t['error'])}"
+                                 if t.get("error") else ""))
                     for x in pr.get("repairs") or []:
                         print(f"  repair: {x}")
                     for i, a in enumerate(pr.get("skipped") or [], 1):

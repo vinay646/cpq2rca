@@ -109,8 +109,24 @@ class FolderConnector(Connector):
         _es_<id>.json). POST checks the step graph like the org does: parents exist, formulas name tags."""
         es = "connect/business-rules/expression-set"
         path = path.strip("/")
+        if path.startswith(("tooling/query", "query?")):  # SELECT ... FROM Obj [WHERE DeveloperName LIKE 'X%']
+            import re
+            from urllib.parse import unquote
+            q = unquote(path.split("q=", 1)[1])
+            obj = re.search(r"FROM (\w+)", q).group(1)
+            recs = self._safe(obj) if obj != "DecisionTable" else self._tables()
+            like = re.search(r"DeveloperName LIKE '([^%']*)%'", q)
+            if like:
+                recs = [r for r in recs if (r.get("DeveloperName") or "").startswith(like.group(1))]
+            return {"records": [{k: v for k, v in r.items() if k != "Metadata"} for r in recs]}
+        dt = "connect/business-rules/decision-table"
+        if path.startswith(("tooling/sobjects/DecisionTable", dt)):
+            return self._decision_table(method, path, body)
         if path.startswith("connect/context-definitions/"):
-            return {"developerName": "RLM_SalesTransactionContext", "contextDefinitionVersionList": []}
+            return {"developerName": "RLM_SalesTransactionContext", "contextDefinitionVersionList": [{"contextNodes": [
+                {"name": "SalesTransaction", "attributes": [{"name": "EmployeeCount"}, {"name": "Account"}]},
+                {"name": "SalesTransactionItem", "attributes": [{"name": n} for n in (
+                    "Product", "ItemProductCode", "LineItemQuantity", "ItemDiscountPercentage", "NetUnitPrice")]}]}]}
         if not path.startswith(es):
             raise RuntimeError(f"Salesforce API error 404: {path}")
         rid = path[len(es):].strip("/")
@@ -154,6 +170,51 @@ class FolderConnector(Connector):
             (self.folder / f"_es_{new}.json").write_text(json.dumps({**body, "id": new}))
             return {"id": new}
         raise RuntimeError(f"Salesforce API error 405: {method}")
+
+    def _tables(self) -> list[dict]:
+        f = self.folder / "_decision_tables.json"
+        return json.loads(f.read_text()) if f.exists() else []
+
+    def _decision_table(self, method: str, path: str, body):
+        """Tooling DecisionTable + Connect file / version resources (CSV tables), kept in _decision_tables.json."""
+        tables = self._tables()
+        def save():
+            (self.folder / "_decision_tables.json").write_text(json.dumps(tables))
+        if path == "tooling/sobjects/DecisionTable" and method == "POST":
+            md = body["Metadata"]
+            ins = [p for p in md["decisionTableParameters"] if p["usage"] == "INPUT"]
+            if any(p.get("operator") not in ("Equals", "NotEquals", "GreaterOrEqual", "GreaterThan", "LessOrEqual",
+                                              "LessThan") for p in ins):
+                raise RuntimeError("Salesforce API error 400: invalid operator")
+            new = f"0lDF{uuid.uuid4().hex[:11]}"
+            tables.append({"Id": new, "DeveloperName": body["FullName"], "Status": "Draft",
+                           "Metadata": {**md, "uploadStatus": None,
+                                        "decisionTableFileImportVersions": [{"versionNumber": 1,
+                                                                             "versionStatus": "Draft"}]}})
+            save()
+            return {"id": new, "success": True}
+        rid = path.split("/")[3] if path.startswith("tooling") else path.split("/")[3 if "/definitions/" not in path else 4]
+        rid = rid.split("?")[0]
+        t = next((x for x in tables if x["Id"] == rid), None)
+        if not t:
+            raise RuntimeError("Salesforce API error 404: NOT_FOUND")
+        if method == "GET":
+            return t
+        if method == "DELETE":
+            if t["Status"] == "Active":
+                raise RuntimeError("Salesforce API error 400: deactivate the table first")
+            tables.remove(t)
+            save()
+            return None
+        if "/file" in path:
+            if "versionNumber=" not in path:
+                raise RuntimeError("rows without a version are never read")
+            t["Metadata"]["uploadStatus"] = "Completed"
+        elif "/versions/" in path:
+            t["Status"] = t["Metadata"]["status"] = body["versionStatus"]
+            t["Metadata"]["decisionTableFileImportVersions"][0]["versionStatus"] = body["versionStatus"]
+        save()
+        return {}
 
     def invoke_action(self, name: str, inputs: dict) -> tuple[bool, str]:
         self._add("_actions", {"Id": f"act{len(self._safe('_actions')) + 1}", "action": name, **inputs})

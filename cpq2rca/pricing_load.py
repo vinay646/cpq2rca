@@ -236,6 +236,7 @@ def translate_price_rules(ds) -> list[dict]:
                 cols = [(q.get("SBQQ__TestedField__c"), q.get("SBQQ__LookupField__c"), q.get("SBQQ__Operator__c"))
                         for q in lqs[r["Id"]]]
                 out_f = a.get("SBQQ__SourceLookupField__c") or "?"
+                it["lookup"] = {"object": lo, "cols": cols, "out": out_f, "target": f}
                 it["element"] = it["element"] or "Decision Table Lookups (or Price Adjustment Matrix)"
                 it["design"].append(f"Decision table over {lo}: inputs " + ", ".join(
                     f"{lf} ({op or 'equals'} the {tf} tag)" for tf, lf, op in cols) + f"; output {out_f} -> "
@@ -397,7 +398,10 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
     if hasattr(conn, "rest"):  # the pricing procedure copy with the price rules
         pr = apply_procedure(conn, ds, run_dir, target_label)
         ledger["procedure"] = {k: pr.get(k) for k in ("base", "inserted_before", "created", "added", "skipped",
-                                                      "repairs")}
+                                                      "repairs", "tables")}
+        for t in pr.get("tables") or []:
+            if t.get("id"):
+                ledger["created"].append({"object": "DecisionTable", "id": t["id"], "source": t["api"]})
         ledger["errors"] += pr["errors"]
         if pr.get("created"):
             ledger["created"].append({"object": "PricingProcedure", "id": pr["created"]["id"], "source": COPY_API})
@@ -445,6 +449,10 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
         if pr["deleted"]:
             deleted["PricingProcedure"] += pr["deleted"]
         errors += pr["errors"]
+        tb = rollback_tables(conn)  # after the procedure that reads them
+        if tb["deleted"]:
+            deleted["DecisionTable"] += tb["deleted"]
+        errors += tb["errors"]
     result = {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted), "errors": errors}
     out = Path(run_dir) / "pricing"
     out.mkdir(parents=True, exist_ok=True)
@@ -666,12 +674,13 @@ def _formula(text: str, tags: dict) -> tuple[str | None, list[str]]:
     return (None if unknown else out), sorted(set(unknown))
 
 
-def build_rule_steps(it: dict, n: int, tags: dict) -> tuple[list[dict], str]:
-    """One ListGroup (filter + formula) per price rule that sets a line discount or price. Returns (steps, reason)."""
+def build_rule_steps(it: dict, n: int, tags: dict, allow_empty: bool = False) -> tuple[list[dict], str]:
+    """One ListGroup (filter + formula) per price rule that sets a line discount or price. Returns (steps, reason).
+    allow_empty: only the group and its filter (a lookup rule adds its own step)."""
     if it["status"] in ("Not migrated",) or it.get("element", "").startswith("Product configurator"):
         return [], "not a quote-pricing rule"
     acts = [a for a in it["actions"] if a["object"] in ("Quote Line", "") and not a["lookup"]]
-    if not acts or len(acts) != len(it["actions"]):
+    if not allow_empty and (not acts or len(acts) != len(it["actions"])):
         return [], ("uses a lookup table: needs a decision table in Revenue Cloud (CSV in the plan)"
                     if any(a["lookup"] for a in it["actions"]) else "action is not on the quote line")
     if it["logic"] == "Custom":
@@ -713,7 +722,7 @@ def build_rule_steps(it: dict, n: int, tags: dict) -> tuple[list[dict], str]:
         k += 1
     if missing:
         return [], "no Revenue Cloud tag for " + ", ".join(sorted(set(missing))) + " (add it in pricing/tag_map.json)"
-    if not k:
+    if not k and not allow_empty:
         return [], "nothing to set"
     group = _step_name(n, it["rule"])
     common = {"failedMessageTokenMappings": [], "hasNestedExplainability": False, "noResultMessageTokenMappings": [],
@@ -727,6 +736,8 @@ def build_rule_steps(it: dict, n: int, tags: dict) -> tuple[list[dict], str]:
                       "stepType": "AdvancedListFilter",
                       "advancedCondition": {"conditionLogic": logic, "criteria": criteria}})
         seq += 1
+    if allow_empty:
+        return steps, ""
     params += [{"input": True, "name": "formulaSectionCount", "output": False, "type": "Literal", "value": str(k)},
                {"input": True, "name": "HideWaterfall", "output": False, "type": "Literal", "value": "false"},
                {"input": True, "name": "sectionCount", "output": False, "type": "Literal", "value": "0"},
@@ -752,7 +763,7 @@ def _unescape(x):
 COPY_API = "CPQ2RCA_PricingProcedure"
 
 
-def copy_payload(base: dict, rule_steps: list[dict]) -> tuple[dict, str]:
+def copy_payload(base: dict, rule_steps: list[dict], variables: list[dict] | None = None) -> tuple[dict, str]:
     """POST body for a new pricing procedure: the base procedure's active version plus the rule groups, inserted
     before the first manual-discount group (they set the line discount it applies). Left inactive."""
     d = _unescape(base)
@@ -777,6 +788,8 @@ def copy_payload(base: dict, rule_steps: list[dict]) -> tuple[dict, str]:
             s["sequenceNumber"] += len(groups)
     for i, g in enumerate(groups):
         g["sequenceNumber"] = at + i
+    known_vars = {x.get("name") for x in v.get("variables") or []}
+    v["variables"] = (v.get("variables") or []) + [x for x in variables or [] if x["name"] not in known_vars]
     v.update(steps=steps + rule_steps, enabled=False, apiName=f"{COPY_API}_V1", versionNumber=1, rank=1,
              name="CPQ2RCA Pricing Procedure V1")
     body = {k: val for k, val in d.items() if k not in ("id", "error", "versions")}
@@ -819,11 +832,60 @@ def apply_procedure(conn, ds, run_dir: Path, target_label: str = "") -> dict:
         res["errors"].append({"object": "ExpressionSet", "source": "pricing procedure",
                               "error": "No active pricing procedure in the org to copy"})
         return res
-    steps, n = [], 0
+    try:
+        d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
+    except RuntimeError as e:
+        res["errors"].append({"object": "ExpressionSet", "source": base["ApiName"], "error": str(e)[:800]})
+        return res
+    lookups = [it for it in tr["rules"] if it["status"] != "Not migrated" and it.get("lookup")]
+    ctx, products, recipe = {}, {}, None
+    if lookups:
+        left = rollback_tables(conn)  # tables an earlier, unfinished load left (the copy does not exist)
+        if left["deleted"]:
+            res.setdefault("repairs", []).append(f"removed {left['deleted']} lookup table(s) left by an earlier load")
+        try:
+            cid = (d.get("contextDefinitions") or [{}])[0].get("id")
+            ctx = _context_tags(_context_summary(conn.rest("GET", f"connect/context-definitions/{cid}"))["nodes"])
+        except RuntimeError as e:
+            res["errors"].append({"object": "ContextDefinition", "source": "pricing context", "error": str(e)[:300]})
+        products = {p["ExternalId"][len(MARK):]: p["Id"] for p in _q(conn, "Product2", ["Id", "ExternalId"]) or []
+                    if (p.get("ExternalId") or "").startswith(MARK)}
+        try:
+            recs = (conn.rest("GET", "tooling/query?q=" + quote(
+                "SELECT Id, DeveloperName, IsActive FROM PricingRecipe")) or {}).get("records", [])
+            recipe = next((x["Id"] for x in recs if x.get("IsActive")), None)
+        except RuntimeError as e:
+            res["errors"].append({"object": "PricingRecipe", "source": "recipe", "error": str(e)[:300]})
+    steps, variables, n = [], [], 0
+    res["tables"] = []
     for it in tr["rules"]:
         if it["status"] == "Not migrated":
             continue
         n += 1
+        if it.get("lookup"):
+            spec, why = build_lookup_table(it, len(res["tables"]) + 1, tags, ctx, ds, products)
+            st = []
+            if spec:
+                (Path(run_dir) / "pricing").mkdir(parents=True, exist_ok=True)
+                (Path(run_dir) / "pricing" / f"{spec['api']}.csv").write_text(table_csv(spec))
+                # check the procedure side first, so a rule that cannot be read creates no table
+                st, var, why = lookup_steps(spec, it, n, tags, "0lD000000000000")
+                if st:
+                    t = create_table(conn, spec, recipe)
+                    t.update(rule=it["rule"], banded=spec["banded"], skipped_rows=spec["skipped_rows"],
+                             matched=spec["matched"], inputs=[f"{c['name']} {c['operator']} {c['tag']}"
+                                                              for c in spec["inputs"]])
+                    res["tables"].append(t)
+                    if t.get("error"):
+                        st, why = [], f"decision table: {t['error']}"
+                    else:
+                        st, var, why = lookup_steps(spec, it, n, tags, t["id"])
+                        variables += var
+            res["added" if st else "skipped"].append(
+                {"rule": it["rule"], "step": st[0]["name"] if st else "", "reason": why,
+                 "formula": f"decision table {spec['api']}" if st else ""})
+            steps += st
+            continue
         st, why = build_rule_steps(it, n, tags)
         (res["added"] if st else res["skipped"]).append(
             {"rule": it["rule"], "step": st[0]["name"] if st else "", "reason": why,
@@ -831,10 +893,9 @@ def apply_procedure(conn, ds, run_dir: Path, target_label: str = "") -> dict:
                               if p["name"].endswith("-input") and p["type"] == "Formula"), "")})
         steps += st
     try:
-        d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
-        body, anchor = copy_payload(d, steps)
+        body, anchor = copy_payload(d, steps, variables)
         res["base"], res["inserted_before"] = base["ApiName"], anchor
-        res["repairs"] = []
+        res.setdefault("repairs", [])
         r = None
         for _ in range(10):
             try:
@@ -935,8 +996,28 @@ def _set_enabled(conn, set_id: str, on: bool) -> str:
     return "; ".join(errs)
 
 
+def _waterfall_steps(wf) -> list[str]:
+    wf = json.loads(wf) if isinstance(wf, str) and wf.startswith(("[", "{")) else wf
+    steps: list[str] = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            nm = x.get("pricingElement") or x.get("elementName") or x.get("stepName") or x.get("name")
+            if nm and isinstance(nm, str):
+                err = x.get("errorMessage") or x.get("error")
+                steps.append(nm + (" !" + str(err)[:120] if err else ""))
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(wf)
+    return steps[:40]
+
+
 def test_procedure(conn, ds, run_dir: Path) -> dict:
-    """Price sample lines (one per added rule, two subscription terms) through the org's procedure and the copy.
+    """Price sample quotes through the org's procedure and the copy, and check each line against CPQ:
+    formula rules with 12- and 36-month lines, lookup rules with one quote per table row (its tier and product).
     The copy is switched on only for the test (Salesforce refuses to price with an inactive procedure) and
     switched off again; quotes keep using the procedure set in Revenue Settings."""
     res = {"action": "test", "at": _now(), "lines": [], "errors": [], "notes": []}
@@ -947,23 +1028,20 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         res["errors"].append("no procedure copy (run pricing apply first) or no active base procedure")
         return res
     tags = _tag_map(run_dir)
-    rules = []
-    for it in translate(ds)["rules"]:
-        if it["status"] == "Not migrated":
-            continue
-        st, _ = build_rule_steps(it, len(rules) + 1, tags)
-        if not st:
-            continue
-        crit = next((s["advancedCondition"]["criteria"] for s in st if s.get("advancedCondition")), [])
-        code = next((c["value"].strip("'") for c in crit if c["sourceFieldName"] == "ItemProductCode"
-                     and c["operator"] == "Equals"), None)
-        form = next((p for s in st for p in (s.get("customElement") or {}).get("parameters", [])
-                     if p["name"].endswith("-input") and p["type"] == "Formula"), None)
-        out = next((p["value"] for s in st for p in (s.get("customElement") or {}).get("parameters", [])
-                    if p["name"].endswith("-output")), None)
-        rules.append({"code": code, "formula": form and form["value"], "out": out})
-    prods = {p.get("ProductCode"): p for p in _q(conn, "Product2", ["Id", "ProductCode", "ExternalId"]) or []
-             if (p.get("ExternalId") or "").startswith(MARK)}
+    try:
+        d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
+        ctx_id = (d.get("contextDefinitions") or [{}])[0].get("id")
+        cdef = conn.rest("GET", f"connect/context-definitions/{ctx_id}")
+        mapping = _find_mapping(cdef)
+        ctx = _context_tags(_context_summary(cdef)["nodes"])
+    except RuntimeError as e:
+        res["errors"].append(f"read context: {e}"[:500])
+        return res
+    all_prods = _q(conn, "Product2", ["Id", "ProductCode", "ExternalId"]) or []
+    ours = [p for p in all_prods if (p.get("ExternalId") or "").startswith(MARK)]
+    prods = {p.get("ProductCode"): p for p in ours}
+    by_id = {p["Id"]: p for p in ours}
+    cpq_ids = {p["ExternalId"][len(MARK):]: p["Id"] for p in ours}
     pbes = defaultdict(list)
     for e in (_q(conn, "PricebookEntry", ["Id", "Product2Id", "ProductSellingModelId", "UnitPrice", "IsActive",
                                           "Pricebook2Id", "CurrencyIsoCode"])
@@ -972,51 +1050,100 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         if e.get("IsActive") and e.get("ProductSellingModelId"):
             pbes[e["Product2Id"]].append(e)
     psms = {m["Id"]: m for m in _q(conn, "ProductSellingModel", ["Id", "SellingModelType", "PricingTermUnit"]) or []}
-    lines, meta = [], []
-    for i, r in enumerate(rules, 1):
-        p = prods.get(r["code"])
-        e = p and (pbes.get(p["Id"]) or [None])[0]
+
+    def line(p, term):
+        e = (pbes.get(p["Id"]) or [None])[0]
         if not e:
-            res["notes"].append(f"rule {i}: no loaded product with its product code and a selling-model price")
-            continue
+            return None, None
         m = psms.get(e["ProductSellingModelId"], {})
+        ln = {"businessObjectType": "QuoteLineItem", "Product": p["Id"], "ProductCode": p.get("ProductCode"),
+              "ProductSellingModel": e["ProductSellingModelId"], "PricebookEntry": e["Id"], "Quantity": 1,
+              "UnitPrice": e["UnitPrice"], "StartDate": "2027-01-01T00:00:00.000Z", "SubscriptionTerm": term,
+              "SubscriptionTermUnit": "Months", "SellingModelType": m.get("SellingModelType"),
+              "PricingTermUnit": m.get("PricingTermUnit") or "Months", "PeriodBoundary": "Anniversary",
+              "SalesTransactionItemSource": f"CPQ2RCA_TEST_{p['Id'][-6:]}_{term}"}
+        if m.get("SellingModelType") != "OneTime":
+            ln["EndDate"] = f"{2027 + term // 12}-01-01T00:00:00.000Z"
+        if e.get("CurrencyIsoCode"):
+            ln["STICurrencyIsoCode"] = e["CurrencyIsoCode"]
+        return ln, {"Pricebook": e.get("Pricebook2Id"), "CurrencyIsoCode": e.get("CurrencyIsoCode")}
+
+    scenarios = []  # {"header": {...}, "lines": [...], "meta": [...]}
+    formula = {"header": {}, "lines": [], "meta": []}
+    n = 0
+    for it in translate(ds)["rules"]:
+        if it["status"] == "Not migrated":
+            continue
+        n += 1
+        if it.get("lookup"):
+            spec, why = build_lookup_table(it, 1, tags, ctx, ds, cpq_ids)
+            if not spec:
+                res["notes"].append(f"rule {n}: lookup not testable: {why}")
+                continue
+            codes = {c["value"] for c in it["conds"] if c["op"] == "equals" and c["field"] == "SBQQ__ProductCode__c"}
+            prod_col = next((c["name"] for c in spec["inputs"] if c["product"]), None)
+            picked = 0
+            for row in spec["rows"]:
+                p = by_id.get(row.get(prod_col)) if prod_col else None
+                if not p or (codes and p.get("ProductCode") not in codes):
+                    continue
+                ln, head = line(p, 12)
+                if not ln:
+                    continue
+                hdr, ok = dict(head), True
+                for c in spec["inputs"]:
+                    if c["product"]:
+                        continue
+                    if c["node"] == "SalesTransaction":
+                        if c["operator"] in ("GreaterOrEqual", "Equals", "LessOrEqual"):
+                            hdr[c["tag"]] = row[c["name"]]
+                    elif c["tag"] not in ("Product",):
+                        ok = False  # a line input other than the product: not covered by the sample yet
+                if not ok:
+                    continue
+                scenarios.append({"header": hdr, "lines": [ln], "meta": [
+                    {"rule": n, "term": 12, "case": f"table row {picked + 1}", "list": ln["UnitPrice"],
+                     "expected_discount": row[spec["result"]]}]})
+                picked += 1
+                if picked == 3:
+                    break
+            if not picked:
+                res["notes"].append(f"rule {n}: no table row with a loaded, priced product to test")
+            continue
+        st, _ = build_rule_steps(it, n, tags)
+        if not st:
+            continue
+        crit = next((s["advancedCondition"]["criteria"] for s in st if s.get("advancedCondition")), [])
+        code = next((c["value"].strip("'") for c in crit if c["sourceFieldName"] == "ItemProductCode"
+                     and c["operator"] == "Equals"), None)
+        form = next((p["value"] for s in st for p in (s.get("customElement") or {}).get("parameters", [])
+                     if p["name"].endswith("-input") and p["type"] == "Formula"), "")
+        p = prods.get(code)
         for term in (12, 36):
-            n = len(lines) + 1
-            end = f"{2027 + term // 12}-01-01T00:00:00.000Z" if m.get("SellingModelType") != "OneTime" else None
-            ln = {"businessObjectType": "QuoteLineItem", "Product": p["Id"], "ProductCode": r["code"],
-                  "ProductSellingModel": e["ProductSellingModelId"], "PricebookEntry": e["Id"], "Quantity": 1,
-                  "UnitPrice": e["UnitPrice"], "StartDate": "2027-01-01T00:00:00.000Z", "SubscriptionTerm": term,
-                  "SubscriptionTermUnit": "Months", "SellingModelType": m.get("SellingModelType"),
-                  "PricingTermUnit": m.get("PricingTermUnit") or "Months", "PeriodBoundary": "Anniversary",
-                  "SalesTransactionItemSource": f"CPQ2RCA_TEST_{n}"}
-            if end:
-                ln["EndDate"] = end
-            if e.get("CurrencyIsoCode"):
-                ln["STICurrencyIsoCode"] = e["CurrencyIsoCode"]
-            header = {"Pricebook": e.get("Pricebook2Id"), "CurrencyIsoCode": e.get("CurrencyIsoCode")}
-            lines.append(ln)
-            meta.append({"line": n, "rule": i, "term": term, "list": e["UnitPrice"],
-                         "expected_discount": _eval_formula(r["formula"] or "", {"ItemSubscriptionTerm": term,
-                                                                                  "LineItemQuantity": 1,
-                                                                                  "ListPrice": e["UnitPrice"]})})
-    if not lines:
+            ln, head = line(p, term) if p else (None, None)
+            if not ln:
+                res["notes"].append(f"rule {n}: no loaded product with its product code and a selling-model price")
+                break
+            formula["header"] = head
+            formula["lines"].append(ln)
+            formula["meta"].append({"rule": n, "term": term, "case": f"term {term}", "list": ln["UnitPrice"],
+                                    "expected_discount": _eval_formula(form, {"ItemSubscriptionTerm": term,
+                                                                              "LineItemQuantity": 1,
+                                                                              "ListPrice": ln["UnitPrice"]})})
+    if formula["lines"]:
+        scenarios.insert(0, formula)
+    if not scenarios:
         res["errors"].append("no sample lines could be built")
-        return res
-    try:
-        d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
-        ctx = (d.get("contextDefinitions") or [{}])[0].get("id")
-        mapping = _find_mapping(conn.rest("GET", f"connect/context-definitions/{ctx}"))
-    except RuntimeError as e:
-        res["errors"].append(f"read context: {e}"[:500])
         return res
     if not mapping:
         res["errors"].append("QuoteEntitiesMapping not found on the pricing context")
         return res
-    head = {k: v for k, v in header.items() if v}  # the price book the loaded prices are in (list price lookup)
-    data = json.dumps({"SalesTransaction": {"businessObjectType": "Quote", **head, "SalesTransactionItem": lines}})
 
-    def price(api):
-        body = {"inputs": [{"contextDefinitionId": ctx, "contextMappingId": mapping, "pricingProcedureId": api,
+    def price(api, sc):
+        head = {k: v for k, v in sc["header"].items() if v not in (None, "")}
+        data = json.dumps({"SalesTransaction": {"businessObjectType": "Quote", **head,
+                                                "SalesTransactionItem": sc["lines"]}})
+        body = {"inputs": [{"contextDefinitionId": ctx_id, "contextMappingId": mapping, "pricingProcedureId": api,
                             "pricingData": data, "skipDiscovery": True, "isSkipWaterfall": True,
                             "persistContext": False, "useSessionScopedContext": False, "displayContext": False,
                             "taggedData": False}]}
@@ -1025,87 +1152,323 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
             raise RuntimeError(json.dumps(r.get("errors"))[:800])
         ov = r.get("outputValues") or {}
         pr = ov.get("pricingResult")
-        pr = json.loads(pr) if isinstance(pr, str) else pr
-        errs = ov.get("pricingProcessErrors")
-        return pr or {}, errs
-    out = {}
+        return (json.loads(pr) if isinstance(pr, str) else pr) or {}, ov.get("pricingProcessErrors")
+
+    def keyed(pr, lines):
+        """line number -> values, matched on product + term (a procedure returns only the tags it uses)"""
+        prods_, terms = _line_values(pr, "Product"), _line_values(pr, "SubscriptionTerm")
+        want = {(ln["Product"], ln["SubscriptionTerm"]): i for i, ln in enumerate(lines, 1)}
+        remap = {g: want.get((prods_.get(g), _num(terms.get(g)) and int(_num(terms.get(g))))) for g in prods_}
+        return {a: {remap[g]: v for g, v in _line_values(pr, a).items() if remap.get(g)}
+                for a in ("NetUnitPrice", "ListPrice", "Discount", "PriceWaterFall")}
+
+    raw, res["process_errors"] = [], {}
     err = _set_enabled(conn, copy["Id"], True)
     if err:
         res["errors"].append(f"switch the copy on for the test: {err}")
     try:
-        for label, api in (("base", base["ApiName"]), ("copy", copy["ApiName"])):
-            try:
-                out[label] = price(api)
-            except RuntimeError as e:
-                res["errors"].append(f"price with {label}: {e}"[:900])
+        for si, sc in enumerate(scenarios, 1):
+            out = {}
+            for label, api in (("base", base["ApiName"]), ("copy", copy["ApiName"])):
+                try:
+                    out[label] = price(api, sc)
+                except RuntimeError as e:
+                    res["errors"].append(f"quote {si}, price with {label}: {e}"[:900])
+            raw.append({k: v[0] for k, v in out.items()})
+            for k, v in out.items():
+                if v[1] not in (None, "", "[]", []):
+                    res["process_errors"][f"quote {si} {k}"] = str(v[1])[:800]
+            vals = {k: keyed(v[0], sc["lines"]) for k, v in out.items()}
+            for i, mt in enumerate(sc["meta"], 1):
+                b = vals.get("base", {}).get("NetUnitPrice", {}).get(i)
+                c = vals.get("copy", {}).get("NetUnitPrice", {}).get(i)
+                lp = vals.get("copy", {}).get("ListPrice", {}).get(i) or mt["list"]
+                disc = vals.get("copy", {}).get("Discount", {}).get(i)
+                x = mt["expected_discount"]
+                verdict = "no result"
+                # the original procedure prices the line without the rule: the copy should be that less the discount
+                if c is not None and b and x is not None:
+                    if abs(c - b * (1 - x / 100)) <= max(0.01, abs(b) * 1e-6):
+                        verdict = "match (discount read as percent)"
+                    elif abs(c - b * (1 - x)) <= max(0.01, abs(b) * 1e-6):
+                        verdict = "match (discount read as a fraction)"
+                    else:
+                        verdict = "mismatch"
+                shape = {"list": "none" if lp is None else ("zero" if not lp else "set"),
+                         "base": "none" if b is None else ("zero" if not b else "set"),
+                         "copy": "none" if c is None else ("zero" if not c else "set"), "same": b == c,
+                         "waterfall": _waterfall_steps(vals.get("copy", {}).get("PriceWaterFall", {}).get(i))}
+                res["lines"].append({**mt, "line": len(res["lines"]) + 1, "quote": si, "base_net": b,
+                                     "copy_net": c, "list_used": lp, "copy_discount": disc, "shape": shape,
+                                     "discount_set": disc is not None and x is not None
+                                     and abs(float(disc) - float(x)) < 1e-9, "verdict": verdict})
     finally:
         err = _set_enabled(conn, copy["Id"], False)
         res["switched_off_again"] = not err
         if err:
             res["errors"].append(f"switch the copy off again: {err}")
-    def keyed(pr):
-        """line number (payload order) -> attribute values, matched on product + term, not on generated ids
-        (a procedure returns only the tags it uses: the base one has no product code)"""
-        codes, terms = _line_values(pr, "Product"), _line_values(pr, "SubscriptionTerm")
-        want = {(ln["Product"], ln["SubscriptionTerm"]): i for i, ln in enumerate(lines, 1)}
-        remap = {g: want.get((codes.get(g), _num(terms.get(g)) and int(_num(terms.get(g))))) for g in codes}
-        return {a: {remap[g]: v for g, v in _line_values(pr, a).items() if remap.get(g)}
-                for a in ("NetUnitPrice", "ListPrice", "Discount", "NetTotalPrice", "PriceWaterFall", "TotalPrice",
-                          "Subtotal")}
-    vals = {k: keyed(v[0]) for k, v in out.items()}
-    # per result attribute (line 1): is it set, and does the copy differ from the base? (no values)
-    res["fields"] = {}
-    if "base" in out and "copy" in out and isinstance(out["copy"][0], dict):
-        for a in sorted(out["copy"][0]):
-            bv, cv = _line_values(out["base"][0], a).get(1), _line_values(out["copy"][0], a).get(1)
-            if cv is None and bv is None:
-                continue
-            kind = "zero" if cv in (0, 0.0, "0") else ("set" if cv not in (None, "") else "empty")
-            res["fields"][a] = kind + (" DIFFERS" if bv != cv else "")
-    res["process_errors"] = {k: str(v[1])[:800] for k, v in out.items() if v[1] not in (None, "", "[]", [])}
-    res["result_keys"] = {k: sorted(v[0].keys())[:30] if isinstance(v[0], dict) else type(v[0]).__name__
-                          for k, v in out.items()}
-    for mt in meta:
-        n = mt["line"]
-        b = vals.get("base", {}).get("NetUnitPrice", {}).get(n)
-        c = vals.get("copy", {}).get("NetUnitPrice", {}).get(n)
-        lp = vals.get("copy", {}).get("ListPrice", {}).get(n) or mt["list"]
-        disc = vals.get("copy", {}).get("Discount", {}).get(n)
-        x = mt["expected_discount"]
-        verdict = "no result"
-        # the original procedure prices the same line without the rule: the copy should be that less the discount
-        if c is not None and b and x is not None:
-            if abs(c - b * (1 - x / 100)) <= max(0.01, abs(b) * 1e-6):
-                verdict = "match (discount read as percent)"
-            elif abs(c - b * (1 - x)) <= max(0.01, abs(b) * 1e-6):
-                verdict = "match (discount read as a fraction)"
-            else:
-                verdict = "mismatch"
-        wf = vals.get("copy", {}).get("PriceWaterFall", {}).get(n)
-        wf = json.loads(wf) if isinstance(wf, str) and wf.startswith(("[", "{")) else wf
-        steps = []
-
-        def walk(x):
-            if isinstance(x, dict):
-                nm = x.get("pricingElement") or x.get("elementName") or x.get("stepName") or x.get("name")
-                if nm and isinstance(nm, str):
-                    steps.append(nm + (" !" + str(x.get("errorMessage") or x.get("error"))[:120]
-                                       if x.get("errorMessage") or x.get("error") else ""))
-                for v in x.values():
-                    walk(v)
-            elif isinstance(x, list):
-                for v in x:
-                    walk(v)
-        walk(wf)
-        shape = {"list": "none" if lp is None else ("zero" if not lp else "set"),
-                 "base": "none" if b is None else ("zero" if not b else "set"),
-                 "copy": "none" if c is None else ("zero" if not c else "set"),
-                 "same": b == c, "waterfall": steps[:40]}
-        res["lines"].append({**mt, "base_net": b, "copy_net": c, "list_used": lp, "copy_discount": disc, "shape": shape,
-                             "discount_set": disc is not None and x is not None and abs(float(disc) - x) < 1e-9,
-                             "verdict": verdict})
     out_dir = Path(run_dir) / "pricing"
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "procedure_test.json").write_text(json.dumps({**res, "raw": {k: v[0] for k, v in out.items()}},
-                                                            indent=1, default=str))
+    (out_dir / "procedure_test.json").write_text(json.dumps({**res, "raw": raw}, indent=1, default=str))
     return res
+
+
+# ------------------------------------------------------------------ lookup price rules -> decision tables
+DT_PREFIX = "CPQ2RCA_Lookup_"
+DT_PATH = "connect/business-rules/decision-table"
+LOOKUP_OPS = {"equals": "Equals", "not equals": "NotEquals", "greater or equals": "GreaterOrEqual",
+              "greater than": "GreaterThan", "less or equals": "LessOrEqual", "less than": "LessThan"}
+OPEN_TOP = 1e12  # upper bound of the highest band
+
+
+def _colname(field: str, taken: set) -> str:
+    import re
+    base = re.sub(r"^SBQQ__", "", field or "Col")
+    base = "".join(w.capitalize() if w.islower() else w for w in re.findall(r"[A-Za-z0-9]+", base.replace("__c", "")))
+    name, i = base or "Col", 2
+    while name in taken:
+        name, i = f"{base}{i}", i + 1
+    taken.add(name)
+    return name
+
+
+def _norm(s: str) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"__c$", "", (s or "").lower()).replace("sbqq__", ""))
+
+
+def _context_tags(ctx_nodes: dict) -> dict:
+    """normalized name -> (tag, node) for the pricing context's tags."""
+    return {_norm(t): (t, node) for node, ts in (ctx_nodes or {}).items() for t in ts}
+
+
+def build_lookup_table(it: dict, n: int, tags: dict, ctx: dict, ds, products: dict) -> tuple[dict | None, str]:
+    """CPQ lookup price rule -> a CSV decision table spec (columns, rows) + how the procedure reads it.
+    products: CPQ product id -> Revenue Cloud Product2 id. ctx: normalized tag name -> (tag, node)."""
+    lk = it.get("lookup")
+    if not lk:
+        return None, "not a lookup rule"
+    if lk["target"] not in tags or tags[lk["target"]] not in ("ItemDiscountPercentage", "ItemDiscountAmount"):
+        return None, f"lookup sets {lk['target']}: only the line discount is built as a decision table so far"
+    f = Path(ds.run_dir) / "extract" / f"lookup__{lk['object']}.json"
+    data = json.loads(f.read_text()) if f.exists() else []
+    if not data:
+        return None, f"no rows for {lk['object']} in the extract"
+    taken, cols, matched = set(), [], []
+    for tf, lf, op in lk["cols"]:
+        tag = tags.get(tf) or tags.get(_field(tf))
+        node = None
+        if not tag and _norm(tf) in ctx:
+            tag, node = ctx[_norm(tf)]
+            matched.append(f"{tf} -> {tag} (same name in the pricing context)")
+        if not tag:
+            return None, f"no Revenue Cloud tag for {tf} (add it in pricing/tag_map.json)"
+        o = LOOKUP_OPS.get((op or "equals").lower())
+        if not o:
+            return None, f"lookup operator '{op}' not supported"
+        vals = [r.get(lf) for r in data]
+        is_product = tag == "Product"
+        num = not is_product and all(_num(v) is not None for v in vals if v not in (None, ""))
+        cols.append({"name": _colname(lf, taken), "field": lf, "tag": tag, "node": node, "operator": o,
+                     "dataType": "Number" if num else "String", "product": is_product})
+    # minimum-only tiers (input >= column) match every lower tier too: add the next tier as an upper bound
+    lower = [c for c in cols if c["operator"] in ("GreaterOrEqual", "GreaterThan") and c["dataType"] == "Number"]
+    bands = None
+    if len(lower) == 1 and not any(c["operator"] in ("LessOrEqual", "LessThan") and c["tag"] == lower[0]["tag"]
+                                   for c in cols):
+        lo_c = lower[0]
+        bands = {"name": _colname(lo_c["field"] + "Below", taken), "field": None, "tag": lo_c["tag"],
+                 "node": lo_c["node"], "operator": "LessThan", "dataType": "Number", "product": False}
+    out_col = _colname(lk["out"], taken)
+    rows, skipped = [], 0
+    for r in data:
+        row = {}
+        for c in cols:
+            v = r.get(c["field"])
+            if c["product"]:
+                v = products.get(v)
+                if not v:
+                    break
+            row[c["name"]] = v
+        else:
+            if _num(r.get(lk["out"])) is None:
+                skipped += 1
+                continue
+            row[out_col] = _num(r.get(lk["out"]))
+            rows.append(row)
+            continue
+        skipped += 1
+    if bands:
+        key = [c["name"] for c in cols if c is not lower[0]]
+        groups = defaultdict(list)
+        for row in rows:
+            groups[tuple(str(row[k]) for k in key)].append(row)
+        for g in groups.values():
+            mins = sorted({_num(x[lower[0]["name"]]) for x in g})
+            for row in g:
+                m = _num(row[lower[0]["name"]])
+                nxt = [x for x in mins if x > m]
+                row[bands["name"]] = nxt[0] if nxt else OPEN_TOP
+        cols.append(bands)
+    if not rows:
+        return None, "no lookup row could be built (its products are not loaded in Revenue Cloud)"
+    for c in cols:
+        if c["dataType"] == "Number":
+            for row in rows:
+                row[c["name"]] = _num(row[c["name"]])
+    api = f"{DT_PREFIX}{n}"
+    spec = {"api": api, "label": f"CPQ2RCA lookup {n}", "inputs": cols, "result": out_col,
+            "result_tag": tags[lk["target"]], "rows": rows, "skipped_rows": skipped, "banded": bool(bands),
+            "matched": matched,
+            "columns": [c["name"] for c in cols] + ["AdjustmentType", "AdjustmentValue", out_col]}
+    for row in rows:  # zero adjustment: the step only writes the row's discount to the line (like CPQ)
+        row["AdjustmentType"], row["AdjustmentValue"] = "Percentage", 0
+    return spec, ""
+
+
+def table_metadata(spec: dict) -> dict:
+    params = [{"dataType": c["dataType"], "fieldName": c["name"], "fieldPath": c["name"], "isGroupByField": False,
+               "isRequired": False, "usage": "INPUT", "operator": c["operator"], "sequence": i}
+              for i, c in enumerate(spec["inputs"], 1)]
+    params += [{"dataType": dt, "fieldName": nm, "fieldPath": nm, "isGroupByField": False, "isRequired": False,
+                "usage": "OUTPUT"} for nm, dt in (("AdjustmentType", "String"), ("AdjustmentValue", "Number"),
+                                                   (spec["result"], "Number"))]
+    return {"FullName": spec["api"], "Metadata": {
+        "setupName": spec["label"], "description": f"{MARK}pricing lookup table from a CPQ lookup price rule",
+        "dataSourceType": "CsvUpload", "sourceObject": "CSV", "filterResultBy": "FirstMatch",
+        "type": "MediumVolume", "usageType": "DefaultPricing", "status": "Draft", "conditionType": "All",
+        "conditionCriteria": " AND ".join(str(i) for i in range(1, len(spec["inputs"]) + 1)),
+        "doesConsiderNullValue": False, "hasIncrementalSyncFailed": False, "isIncrementalSyncEnabled": False,
+        "isVersioned": True, "decisionTableParameters": params}}
+
+
+def table_csv(spec: dict) -> str:
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(spec["columns"])
+    for row in spec["rows"]:
+        w.writerow(["" if row.get(c) is None else (int(row[c]) if isinstance(row[c], float) and row[c].is_integer()
+                                                    else row[c]) for c in spec["columns"]])
+    return buf.getvalue()
+
+
+def _tooling_dt(conn, dt_id):
+    return conn.rest("GET", f"tooling/sobjects/DecisionTable/{dt_id}") or {}
+
+
+def _wait(fn, ok, timeout=180, step=4):
+    import time
+    end, last = time.time() + timeout, None
+    while True:
+        last = fn()
+        if ok(last) or time.time() > end:
+            return last
+        time.sleep(step)
+
+
+def create_table(conn, spec: dict, recipe_id: str | None) -> dict:
+    """Create, fill, activate and register one CSV decision table. Returns {id, steps done, error}."""
+    import base64
+    out = {"api": spec["api"], "rows": len(spec["rows"]), "done": []}
+    try:
+        r = conn.rest("POST", "tooling/sobjects/DecisionTable", table_metadata(spec))
+        out["id"] = dt = (r or {}).get("id")
+        out["done"].append("created")
+        cv = conn.create("ContentVersion", [{"Title": spec["api"], "PathOnClient": f"{spec['api']}.csv",
+                                            "VersionData": base64.b64encode(table_csv(spec).encode()).decode()}])[0]
+        if not cv.get("success"):
+            raise RuntimeError(f"file: {_errors(cv)}")
+        conn.rest("POST", f"{DT_PATH}/{dt}/file?versionNumber=1", {"fileId": cv["id"]})
+        rec = _wait(lambda: _tooling_dt(conn, dt), lambda x: (x.get("Metadata") or {}).get("uploadStatus") in
+                    ("Completed", "CompletedWithErrors", "Failed"))
+        st = (rec.get("Metadata") or {}).get("uploadStatus")
+        out["upload"] = st
+        if st != "Completed":
+            raise RuntimeError(f"row upload ended {st} (rows the table could not read are dropped silently)")
+        out["done"].append("rows loaded")
+        conn.rest("PATCH", f"{DT_PATH}/definitions/{dt}/versions/1", {"versionStatus": "Active"})
+        rec = _wait(lambda: _tooling_dt(conn, dt), lambda x: (x.get("Status") or (x.get("Metadata") or {})
+                                                               .get("status")) == "Active")
+        out["status"] = rec.get("Status") or (rec.get("Metadata") or {}).get("status")
+        if out["status"] != "Active":
+            raise RuntimeError(f"activation did not finish (status {out['status']})")
+        out["done"].append("active")
+        if recipe_id:
+            m = conn.create("PricingRecipeTableMapping", [{"PricingRecipeId": recipe_id, "LookupTableId": dt,
+                                                           "PricingComponentType": "PriceAdjustmentMatrix"}])[0]
+            if not m.get("success"):
+                raise RuntimeError(f"recipe mapping: {_errors(m)}")
+            out["done"].append("on the pricing recipe")
+    except (RuntimeError, IndexError, KeyError) as e:
+        out["error"] = str(e)[:800]
+    return out
+
+
+def lookup_steps(spec: dict, it: dict, n: int, tags: dict, dt_id: str) -> tuple[list[dict], list[dict], str]:
+    """A list group (the rule's conditions) + a Price Adjustment Matrix step reading the table."""
+    base, why = build_rule_steps({**it, "actions": []}, n, tags, allow_empty=True)
+    if why:
+        return [], [], why
+    group = base[0]["name"]
+    kt, kv = f"Constant_AdjustmentType_{spec['api']}_PAM", f"Constant_AdjustmentValue_{spec['api']}_PAM"
+    variables = [{"collection": False, "dataType": "Text", "decimalPlaces": 2, "description": nm, "input": False,
+                  "name": nm, "output": False, "type": "Constant", "value": val}
+                 for nm, val in ((kt, "AdjustmentType"), (kv, "AdjustmentValue"))]
+    p = [{"input": True, "name": "LookUpName", "output": False, "type": "Literal", "value": spec["label"]},
+         {"input": True, "name": "LookUpApiName", "output": False, "type": "Literal", "value": spec["api"]},
+         {"input": True, "name": "LookUpId", "output": False, "type": "Literal", "value": dt_id}]
+    p += [{"input": True, "name": c["name"], "output": False, "type": "Parameter", "value": c["tag"]}
+          for c in spec["inputs"]]
+    p += [{"input": True, "name": "AdjustmentTypeField", "output": False, "type": "Parameter", "value": kt},
+          {"input": True, "name": "AdjustmentValueField", "output": False, "type": "Parameter", "value": kv},
+          {"input": True, "name": "Quantity", "output": False, "type": "Parameter", "value": "LineItemQuantity"},
+          {"input": True, "name": "InputUnitPrice", "output": False, "type": "Parameter", "value": "NetUnitPrice"},
+          {"input": True, "name": "IsOutputResolutionEnabled", "output": False, "type": "Literal", "value": "false"},
+          {"input": True, "name": "IsContractEnabled", "output": False, "type": "Literal", "value": "false"},
+          {"input": True, "name": "HideWaterfall", "output": False, "type": "Literal", "value": "false"},
+          {"input": True, "name": "IsRealTime", "output": False, "type": "Literal", "value": "false"},
+          {"input": True, "name": "sectionCount", "output": False, "type": "Literal", "value": "0"},
+          {"input": True, "name": "selectedFunction", "output": False, "type": "Literal", "value": "Get"},
+          {"input": False, "name": spec["result"], "output": True, "type": "Parameter", "value": spec["result_tag"]},
+          {"input": False, "name": "NetUnitPrice", "output": True, "type": "Parameter", "value": "NetUnitPrice"}]
+    seq = len(base)
+    step = {**{k: v for k, v in base[-1].items() if k in ("failedMessageTokenMappings", "hasNestedExplainability",
+                                                           "noResultMessageTokenMappings", "passedMessageTokenMappings",
+                                                           "resultIncluded", "shouldExposeConditionDetails",
+                                                           "shouldExposeExecPathMsgOnly", "shouldShowExplExternally")},
+            "name": f"{group}Lookup", "parentStep": group, "sequenceNumber": seq, "stepType": "BusinessKnowledgeModel",
+            "actionType": "PriceAdjustmentMatrix", "description": "Price Adjustment Matrix",
+            "customElement": {"parameters": p}}
+    return base + [step], variables, ""
+
+
+def rollback_tables(conn) -> dict:
+    deleted, errors = 0, []
+    try:
+        recs = (conn.rest("GET", "tooling/query?q=" + quote(
+            f"SELECT Id, DeveloperName FROM DecisionTable WHERE DeveloperName LIKE '{DT_PREFIX}%'")) or {}).get("records", [])
+    except RuntimeError as e:
+        return {"deleted": 0, "errors": [{"object": "DecisionTable", "error": str(e)[:300]}]}
+    ids = {r["Id"] for r in recs}
+    if ids:
+        maps = [m for m in _q(conn, "PricingRecipeTableMapping", ["Id", "LookupTableId"]) or []
+                if (m.get("LookupTableId") or "")[:15] in {i[:15] for i in ids}]
+        if maps:
+            conn.delete([m["Id"] for m in maps])
+    for r in recs:
+        try:
+            try:
+                conn.rest("PATCH", f"{DT_PATH}/definitions/{r['Id']}/versions/1", {"versionStatus": "Inactive"})
+            except RuntimeError:
+                pass  # a Draft table has nothing to deactivate
+            conn.rest("DELETE", f"tooling/sobjects/DecisionTable/{r['Id']}")
+            deleted += 1
+        except RuntimeError as e:
+            errors.append({"object": "DecisionTable", "id": r["Id"], "error": str(e)[:400]})
+    docs = [c.get("ContentDocumentId") for c in _q(conn, "ContentVersion", ["Id", "Title", "ContentDocumentId"],
+                                                    f"Title LIKE '{DT_PREFIX}%'") or []
+            if (c.get("Title") or "").startswith(DT_PREFIX) and c.get("ContentDocumentId")]
+    if docs:
+        conn.delete(sorted(set(docs)))
+    return {"deleted": deleted, "errors": errors}
