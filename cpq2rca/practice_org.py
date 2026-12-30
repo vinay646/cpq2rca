@@ -116,7 +116,9 @@ def _seed_pricing_procedure(d: Path) -> None:
         step("AdjustNetUnitPriceandSubtotalbyusingpricerevision", 1, "BusinessKnowledgeModel",
              parent="Applypricerevision", action="PriceRevision",
              params=[{"input": True, "name": "ValidStartDate", "output": False, "type": "Parameter",
-                      "value": "ItemConsumerPriceIndexDate__std"}]),
+                      "value": "ItemConsumerPriceIndexDate__std"},
+                     {"input": False, "name": "LookUpId", "output": False, "type": "Literal",
+                      "value": "0lDPRACTICE0001"}]),
         step("Calculatetotalamountbyaddingitemnettotalpricesofallthelines", 5, "BusinessKnowledgeModel",
              action="GroupingAndAggregatePricing"),
     ]
