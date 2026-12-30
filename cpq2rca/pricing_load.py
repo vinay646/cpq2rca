@@ -26,6 +26,7 @@ import json
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from .connectors.base import ObjectNotFound
 
@@ -581,7 +582,19 @@ def inspect(conn) -> dict:
             dts = _q(conn, "DecisionTable", ["Id", "DeveloperName", "Status"], f"Id = '{ps['LookUpId']}'") or []
             res["lookups"].append(f"{s['name']} -> {ps.get('LookUpApiName')} found={bool(dts)} "
                                   f"status={(dts or [{}])[0].get('Status')} columns="
-                                  + ", ".join(f"{c.get('FieldName')}({c.get('Usage')})" for c in cols))
+                                  + ", ".join(f"{c.get('FieldName')}({c.get('Usage')} {c.get('Operator') or ''} "
+                                              f"{c.get('DataType') or ''})" for c in cols))
+    res["recipes"] = []
+    for label, path in (("recipe", "tooling/query?q=" + quote("SELECT Id, DeveloperName, IsActive FROM PricingRecipe")),
+                        ("mapping", "query?q=" + quote("SELECT Id, PricingRecipeId, LookupTableId, PricingComponentType, "
+                                                       "FileBasedDecisionTableName FROM PricingRecipeTableMapping")),
+                        ("table", "tooling/query?q=" + quote("SELECT Id, DeveloperName, Status, Type, UsageType, "
+                                                             "SourceObject FROM DecisionTable"))):
+        try:
+            for rec in (conn.rest("GET", path) or {}).get("records", []):
+                res["recipes"].append(f"{label}: " + ", ".join(f"{k}={v}" for k, v in rec.items() if k != "attributes"))
+        except RuntimeError as e:
+            res["recipes"].append(f"{label}: error {str(e)[:300]}")
     ctx = (d.get("contextDefinitions") or [{}])[0]
     if ctx.get("id"):
         try:
