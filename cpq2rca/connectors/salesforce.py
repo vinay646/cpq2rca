@@ -275,6 +275,20 @@ class SalesforceConnector(Connector):
         Raises RuntimeError with Salesforce's message on 4xx/5xx."""
         return self._send(method, f"{self.api}/{path.lstrip('/')}", **({"json": body} if body is not None else {}))
 
+    def rest_newest(self, method: str, path: str, body=None, versions=("v66.0", "v65.0", "v64.0", "v63.0")):
+        """Like rest(), on the newest of these API versions the org serves (for resources newer than
+        the default version). Returns (version used, response)."""
+        last = None
+        for v in versions:
+            try:
+                return v, self._send(method, f"{self.instance_url}/services/data/{v}/{path.lstrip('/')}",
+                                     **({"json": body} if body is not None else {}))
+            except RuntimeError as e:
+                last = e
+                if "404" not in str(e) and "NOT_FOUND" not in str(e):
+                    raise
+        raise last
+
     def invoke_action(self, name: str, inputs: dict) -> tuple[bool, str]:
         """Run a standard invocable action (e.g. refreshDecisionTable). Returns (ok, message)."""
         try:
