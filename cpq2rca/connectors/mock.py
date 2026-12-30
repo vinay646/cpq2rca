@@ -126,7 +126,8 @@ class FolderConnector(Connector):
             return {"developerName": "RLM_SalesTransactionContext", "contextDefinitionVersionList": [{"contextNodes": [
                 {"name": "SalesTransaction", "attributes": [{"name": "EmployeeCount"}, {"name": "Account"}]},
                 {"name": "SalesTransactionItem", "attributes": [{"name": n} for n in (
-                    "Product", "ItemProductCode", "LineItemQuantity", "ItemDiscountPercentage", "NetUnitPrice")]}]}]}
+                    "Product", "ItemProductCode", "LineItemQuantity", "ItemDiscountPercentage", "NetUnitPrice")]}],
+                "contextMappings": [{"name": "QuoteEntitiesMapping", "contextMappingId": "11jPRACTICE0001"}]}]}
         if not path.startswith(es):
             raise RuntimeError(f"Salesforce API error 404: {path}")
         rid = path[len(es):].strip("/")

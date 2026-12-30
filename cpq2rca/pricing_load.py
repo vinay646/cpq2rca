@@ -990,10 +990,38 @@ def _set_enabled(conn, set_id: str, on: bool) -> str:
     errs = []
     for v in vers:
         try:
-            conn.update("ExpressionSetVersion", [{"Id": v["Id"], "IsActive": on}])
+            for r in conn.update("ExpressionSetVersion", [{"Id": v["Id"], "IsActive": on}]) or []:
+                if not r.get("success", True):
+                    errs.append(_errors(r)[:300])
         except RuntimeError as e:
             errs.append(str(e)[:300])
     return "; ".join(errs)
+
+
+def _copy_active(conn, set_id: str) -> bool:
+    return any(v.get("IsActive") for v in _q(conn, "ExpressionSetVersion", ["Id", "ExpressionSetId", "IsActive"]) or []
+               if v.get("ExpressionSetId") == set_id)
+
+
+def set_copy_active(conn, run_dir: Path, on: bool) -> dict:
+    """Activate (or deactivate) the procedure copy's version. Quotes use it only once Revenue Settings (or a
+    procedure plan) names it; activating makes it selectable there and lets Simulate run it."""
+    res = {"action": "activate" if on else "deactivate", "at": _now(), "errors": []}
+    copy = next((p for p in procedures(conn) if p["ours"]), None)
+    if not copy:
+        res["errors"].append("no procedure copy in the org: run pricing apply first")
+        return res
+    res["procedure"] = copy["ApiName"]
+    err = _set_enabled(conn, copy["Id"], on)
+    if err:
+        res["errors"].append(err)
+    res["active"] = _copy_active(conn, copy["Id"])
+    if res["active"] != on and not res["errors"]:
+        res["errors"].append("the version did not change state")
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"procedure_{res['action']}.json").write_text(json.dumps(res, indent=1))
+    return res
 
 
 def _waterfall_steps(wf) -> list[str]:
@@ -1173,7 +1201,8 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                 for a in ("NetUnitPrice", "ListPrice", "Discount", "PriceWaterFall")}
 
     raw, res["process_errors"] = [], {}
-    err = _set_enabled(conn, copy["Id"], True)
+    was_active = _copy_active(conn, copy["Id"])
+    err = "" if was_active else _set_enabled(conn, copy["Id"], True)
     if err:
         res["errors"].append(f"switch the copy on for the test: {err}")
     try:
@@ -1220,10 +1249,14 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                                      "discount_set": disc is not None and x is not None
                                      and abs(float(disc) - float(x)) < 1e-9, "verdict": verdict})
     finally:
-        err = _set_enabled(conn, copy["Id"], False)
-        res["switched_off_again"] = not err
-        if err:
-            res["errors"].append(f"switch the copy off again: {err}")
+        res["was_active"] = was_active
+        if was_active:  # it was active before the test: leave it so
+            res["switched_off_again"] = None
+        else:
+            err = _set_enabled(conn, copy["Id"], False)
+            res["switched_off_again"] = not err
+            if err:
+                res["errors"].append(f"switch the copy off again: {err}")
     out_dir = Path(run_dir) / "pricing"
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "procedure_test.json").write_text(json.dumps({**res, "raw": raw}, indent=1, default=str))

@@ -31,9 +31,9 @@ on:
         options: [none, apply, rollback]
         default: none
       pricing_action:
-        description: "Pricing in the Revenue Cloud org: inspect (read-only), apply (CREATES tiers + procedure copy), test (prices sample lines; switches the copy on only during the test) or rollback; runs after the product rules step"
+        description: "Pricing in the Revenue Cloud org: inspect (read-only), apply (CREATES tiers + procedure copy), test (prices sample lines), activate / deactivate (the copy's version; quotes use it only once Revenue Settings names it) or rollback; runs after the product rules step"
         type: choice
-        options: [none, inspect, apply, test, rollback]
+        options: [none, inspect, apply, test, activate, deactivate, rollback]
         default: none
 
 permissions:
@@ -131,7 +131,7 @@ jobs:
           RUN_NAME: ${{ inputs.run_name }}
           ACTION: ${{ inputs.pricing_action }}
         run: |
-          case "$ACTION" in inspect|apply|test|rollback) ;; *) echo "Invalid action"; exit 1;; esac
+          case "$ACTION" in inspect|apply|test|activate|deactivate|rollback) ;; *) echo "Invalid action"; exit 1;; esac
           cpq2rca pricing "$ACTION" --out "runs/$RUN_NAME" --target sf:rca-target
       - name: Reconcile Revenue Cloud with the load files (read-only)
         continue-on-error: true
