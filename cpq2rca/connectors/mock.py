@@ -182,6 +182,9 @@ class FolderConnector(Connector):
             (self.folder / "_decision_tables.json").write_text(json.dumps(tables))
         if path == "tooling/sobjects/DecisionTable" and method == "POST":
             md = body["Metadata"]
+            if "isVersioned" in md:  # like the live org on API 62.0
+                raise RuntimeError("Salesforce API error 400: [{\"message\":\"Property 'isVersioned' not valid in "
+                                   "version 62.0\",\"errorCode\":\"FIELD_INTEGRITY_EXCEPTION\"}]")
             ins = [p for p in md["decisionTableParameters"] if p["usage"] == "INPUT"]
             if any(p.get("operator") not in ("Equals", "NotEquals", "GreaterOrEqual", "GreaterThan", "LessOrEqual",
                                               "LessThan") for p in ins):
