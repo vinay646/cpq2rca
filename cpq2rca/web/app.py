@@ -855,6 +855,16 @@ def create_app(runs_dir="runs", password: str | None = None,
                 ORG_JOBS[slot] = {"status": "failed", "message": str(e)[:400]}
         threading.Thread(target=work, daemon=True).start()
 
+    @app.route("/run/<name>/overview")
+    def overview(name):
+        from .. import overview as ov
+        from ..model import Dataset
+        base = run_path(name)
+        o = ov.build(Dataset(base), load(name))
+        if not (base / "How_Your_CPQ_Org_Works.docx").exists():
+            ov.write(Dataset(base), load(name), base)
+        return render_template("overview.html", name=name, o=o)
+
     @app.route("/guide")
     def guide():
         from .. import user_guide

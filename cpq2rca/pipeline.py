@@ -50,6 +50,8 @@ def build_documents(run_dir: str | Path, result: dict | None = None, logo: str |
             write_inventory(result, run_dir / "CPQ_Inventory_and_Assessment.xlsx", logo)]
     if (run_dir / "extract" / "manifest.json").exists():  # also documents/Quote_Document_Template.docx
         doc_template.write(Dataset(run_dir), run_dir, logo)
+        from . import overview  # How_Your_CPQ_Org_Works.docx and Migration_At_A_Glance.docx
+        overview.write(Dataset(run_dir), result, run_dir, logo)
     return docs
 
 

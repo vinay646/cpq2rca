@@ -84,13 +84,13 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
         a_sum += f" Reviewed by {rv['assess'].get('by')} on {str(rv['assess'].get('at'))[:10]}."
     else:
         a_st = NEXT
-        a_next = ("Review in this order: 1 Dashboard (the overall picture), 2 Findings (what blocks or needs a "
-                  "decision), 3 Configuration (every rule explained), 4 Fields (what Revenue Cloud needs). Then mark "
-                  "the assessment reviewed.")
+        a_next = ("Review in this order: 1 Overview (how the org works, two pages for the client), 2 Dashboard (the "
+                  "overall picture), 3 Findings (what blocks or needs a decision), 4 Configuration (every rule "
+                  "explained), 5 Fields (what Revenue Cloud needs). Then mark the assessment reviewed.")
     out.append({"key": "assess", "title": "Review the CPQ assessment", "status": a_st, "summary": a_sum,
                 "next": a_next, "review": "assess", "reviewed": rv.get("assess"),
-                "links": [("1 Dashboard", "dashboard"), ("2 Findings", "findings"), ("3 Configuration", "items"),
-                          ("4 Fields", "fields")]})
+                "links": [("1 Overview", "overview"), ("2 Dashboard", "dashboard"), ("3 Findings", "findings"),
+                          ("4 Configuration", "items"), ("5 Fields", "fields")]})
 
     # Mapping review (does not lock later steps: rehearsals can run while the mapping is reviewed)
     from . import mapping as mp
