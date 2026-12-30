@@ -248,7 +248,14 @@ def rules(conn, ds, run_dir: Path, target_label: str = "", logo=None) -> dict:
         except Exception as e:  # noqa: BLE001
             errors.append(f"Model text of {api_name} could not be read: {str(e)[:120]}")
             return ""
-        return _model_text(next((r.get("ConstraintModel") for r in rows if r.get("DeveloperName") == api_name), ""))
+        raw = next((r.get("ConstraintModel") for r in rows if r.get("DeveloperName") == api_name), "") or ""
+        if isinstance(raw, str) and raw.startswith("/services/data/") and hasattr(conn, "get_blob"):
+            try:  # a blob field: the query gives its link
+                raw = conn.get_blob(raw)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"Model text of {api_name} could not be read: {str(e)[:120]}")
+                return ""
+        return _model_text(raw)
     objs = defaultdict(list)
     for o in _q(conn, "ExpressionSetConstraintObj", ["Id", "ExpressionSetId", "ConstraintModelTag",
                                                     "ConstraintModelTagType"]) or []:
