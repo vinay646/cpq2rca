@@ -15,16 +15,32 @@ read access to CPQ objects, <b>API Enabled</b> and <b>View Setup and Configurati
 {% if admin_login %}<p class="small muted"><a href="{{ url_for('admin_login') }}">Admin login</a></p>{% endif %}
 </div>
 {% else %}
-<h1>{% if tester_mode and not is_admin %}Your runs{% else %}Migration runs{% endif %}</h1><div class="sub">Each run extracts a CPQ org, explains its configuration and produces the readiness assessment.</div>
+<h1>Welcome</h1><div class="sub">This tool moves a Salesforce CPQ setup to Revenue Cloud in three steps. Nothing changes in
+Revenue Cloud until you confirm it, and every change can be rolled back.
+<a href="{{ url_for('guide') }}" target="_blank">Read the step-by-step guide &#8599;</a></div>
+{% set connected = (viewer is not none and viewer) or (ready.cpq and ready.rca) %}{% set latest = runs[0] if runs else none %}
+<div class="welcome">
+<div class="w {{ 'ok' if connected else 'now' }}"><div class="n">{{ '&#10003;'|safe if connected else '1' }} Connect your orgs</div>
+<p class="small">{% if tester_mode and not is_admin %}Your Salesforce org is connected.{% else %}The CPQ org you move from and the Revenue Cloud org you move to.{% endif %}</p>
+{% if is_admin %}<a class="{{ 'small' if connected else 'btn' }}" href="{{ url_for('orgs_page') }}">{{ 'Change connections' if connected else 'Connect orgs' }}</a>{% endif %}</div>
+<div class="w {{ 'ok' if latest else ('now' if connected else '') }}"><div class="n">{{ '&#10003;'|safe if latest else '2' }} Start a rehearsal</div>
+<p class="small">The tool reads the CPQ org (it never changes it) and explains how it works.</p>
+<a class="{{ 'small' if latest or not connected else 'btn' }}" href="{{ url_for('orgs_page') if is_admin and connected else '#new-run' }}">{{ 'Start another' if latest else 'Start a rehearsal' }}</a></div>
+<div class="w {{ 'now' if latest }}"><div class="n">3 Follow the migration steps</div>
+<p class="small">{% if latest %}<b>{{ latest.name }}</b>: {{ latest.done }} of {{ latest.total }} steps done{% if latest.next_step %}. Next: {{ latest.next_step }}{% endif %}.{% else %}Review, decide, then create in Revenue Cloud one step at a time.{% endif %}</p>
+{% if latest %}<a class="btn" href="{{ url_for('steps_page', name=latest.name) }}">Continue &rarr;</a>{% endif %}</div>
+</div>
+<h2>{% if tester_mode and not is_admin %}Your runs{% else %}Runs{% endif %}</h2>
 <div class="two"><div>
-{% if runs %}<div class="tbl"><table><tr><th>Run</th><th>Organisation</th><th>Extracted</th><th>Items</th><th>Complexity</th><th>Effort</th></tr>
-{% for r in runs %}<tr><td><a href="{{ url_for('steps_page', name=r.name) }}">{{ r.name }}</a></td><td>{{ r.org }}</td><td class="small">{{ r.when|nicedate }}</td>
-<td>{{ r['items'] }}</td><td><span class="pill {{ r.rating }}">{{ r.rating }}</span></td><td>{{ r.days }} d</td></tr>{% endfor %}</table></div>
+{% if runs %}<div class="tbl"><table><tr><th>Run</th><th>Organisation</th><th>Extracted</th><th>Items</th><th>Progress (phase 1)</th><th>Complexity</th><th>Effort</th><th></th></tr>
+{% for r in runs %}<tr><td><a href="{{ url_for('steps_page', name=r.name) }}">{{ r.name }}</a></td><td>{{ r.org }}</td><td class="small">{{ r.when|nicedate }}</td><td>{{ r['items'] }}</td>
+<td class="small" style="white-space:nowrap">{% if r.total %}<span class="prog"><i style="width:{{ (100 * r.done / r.total)|round|int }}%"></i></span>{{ r.done }} of {{ r.total }}{% endif %}</td>
+<td><span class="pill {{ r.rating }}">{{ r.rating }}</span></td><td>{{ r.days }} d</td><td><a href="{{ url_for('steps_page', name=r.name) }}">Continue</a></td></tr>{% endfor %}</table></div>
 {% else %}<div class="card">No runs yet. Start one with the sample org to see the output.</div>{% endif %}
 {% for n, j in jobs.items() if j.status != 'done' %}<p class="small">Job <a href="{{ url_for('job', name=n) }}">{{ n }}</a>: {{ j.status }}</p>{% endfor %}
 {% for n in broken %}<p class="small sev-High">Run {{ n }}: analysis.json is unreadable. Re-run <code>cpq2rca analyse --out runs/{{ n }}</code>.</p>{% endfor %}
 </div>
-<div class="card"><h3 style="margin-top:0">New run</h3>
+<div class="card" id="new-run"><h3 style="margin-top:0">New run</h3>
 <form method="post" action="{{ url_for('start_run') }}">
 <p><label>Run name<br><input name="name" placeholder="acme-2026-11" style="width:100%"></label><br>
 <span class="small muted">If the name is taken, a number is added; existing runs are never overwritten.</span></p>
@@ -40,7 +56,7 @@ read access to CPQ objects, <b>API Enabled</b> and <b>View Setup and Configurati
 <p class="src" data-s="folder" hidden><input name="folder" placeholder="/path/to/export" style="width:100%"></p>
 {% if is_admin or config.get('TESTER_AI') %}<p class="small"><label><input type="checkbox" name="ai" value="1"> Polish explanations with Claude (needs API key on server)</label></p>{% endif %}
 <button>Extract &amp; analyse</button></form>
-<p class="small muted">Read-only: the tool only runs describe and SOQL queries against the org.
+<p class="small muted">Read-only: the tool only reads from the CPQ org.
 {% if is_admin %}<a href="{{ url_for('orgs_page') }}">Connect your CPQ and Revenue Cloud orgs</a>{% endif %}</p></div></div>
 {% endif %}
 {% endblock %}

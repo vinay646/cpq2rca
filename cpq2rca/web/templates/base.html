@@ -3,17 +3,11 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head><body><a id="top"></a>
 <header><a href="{{ url_for('home') }}"><img src="{{ url_for('logo') }}" alt="{{ company }}"></a>
 <span class="t">CPQ to RCA Migration Tool</span>
-{% if name is defined %}<nav>
-<a href="{{ url_for('steps_page', name=name) }}"><b>Migration steps</b></a>
-<a href="{{ url_for('overview', name=name) }}">Overview</a>
-<a href="{{ url_for('dashboard', name=name) }}">Dashboard</a>
-<a href="{{ url_for('findings', name=name) }}">Findings</a>
-<a href="{{ url_for('items', name=name) }}">Configuration</a>
-<a href="{{ url_for('fields', name=name) }}">Fields</a>
-<a href="{{ url_for('mapping_page', name=name) }}">Mapping</a>
-<a href="{{ url_for('approvals_page', name=name) }}">Approvals &amp; docs</a>
-<a href="{{ url_for('cutover', name=name) }}">Cut-over</a>
-<a href="{{ url_for('home') }}">All runs</a>{% if is_admin %} <a href="{{ url_for('orgs_page') }}">Connect orgs</a>{% endif %} <a href="{{ url_for('guide') }}" class="guide">Guide</a></nav>
+{% if name is defined %}{% set ep = request.endpoint %}<nav class="grouped">
+<a href="{{ url_for('steps_page', name=name) }}" class="main{{ ' cur' if ep == 'steps_page' }}">Migration steps</a>
+{% for grp, links in [('Review', [('overview', 'Overview'), ('dashboard', 'Dashboard'), ('findings', 'Findings'), ('items', 'Configuration'), ('fields', 'Fields')]), ('Decide', [('mapping_page', 'Mapping'), ('approvals_page', 'Approvals & docs')]), ('Plan', [('cutover', 'Cut-over')])] %}
+<span class="grp"><span class="gl">{{ grp }}</span>{% for e, label in links %}<a href="{{ url_for(e, name=name) }}" class="{{ 'cur' if ep == e }}">{{ label }}</a>{% endfor %}</span>{% endfor %}
+<span class="grp"><a href="{{ url_for('home') }}">All runs</a>{% if is_admin %}<a href="{{ url_for('orgs_page') }}">Connect orgs</a>{% endif %}<a href="{{ url_for('guide') }}" class="guide">Guide</a></span></nav>
 {% else %}<nav>{% if is_admin %}<a href="{{ url_for('home') }}">All runs</a> <a href="{{ url_for('orgs_page') }}">Connect orgs</a> {% endif %}<a href="{{ url_for('guide') }}" class="guide">Guide</a></nav>{% endif %}
 {% if tester_mode %}<div class="who">
 {% if viewer %}<span class="small">Connected: <b>{{ viewer.display_name or viewer.username or viewer.org_id }}</b>{% if viewer.username %} ({{ viewer.username }}){% endif %}</span>

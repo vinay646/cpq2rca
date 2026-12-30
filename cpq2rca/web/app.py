@@ -260,15 +260,30 @@ def create_app(runs_dir="runs", password: str | None = None,
             a = d / "analysis.json"
             if d.is_dir() and a.exists() and visible(d.name):
                 try:
-                    s = json.loads(a.read_text())["summary"]
+                    full = json.loads(a.read_text())
+                    s = full["summary"]
                     items.append({"name": d.name, "org": s["org"].get("org_name", ""),
                                   "when": s.get("extracted_at", ""), "items": s["items"],
-                                  "rating": s["complexity_rating"], "days": s["effort_days"]})
+                                  "rating": s["complexity_rating"], "days": s["effort_days"],
+                                  **_progress(d, full)})
                 except (ValueError, KeyError, TypeError, AttributeError) as e:
                     log.warning("Run %s has an unreadable analysis.json: %s", d.name, e)
                     broken.append(d.name)
         jobs = {n: j for n, j in JOBS.items() if (runs / n).is_dir() and visible(n)}
-        return render_template("home.html", runs=items, jobs=jobs, broken=broken)
+        ready = {k: bool(((org_connections.public(k) or {}).get("check") or {}).get("ok")) for k in ("cpq", "rca")}
+        return render_template("home.html", runs=items, jobs=jobs, broken=broken, ready=ready)
+
+    def _progress(d: Path, analysis: dict) -> dict:
+        """Phase 1 progress of a run, for the runs list: steps done and the step to do next."""
+        from .. import steps as steps_mod
+        try:
+            st = [x for x in steps_mod.steps(d, analysis) if x.get("phase") == 1]
+        except Exception as e:  # noqa: BLE001 - the list must still show the run
+            log.debug("Steps of %s unreadable: %s", d.name, e)
+            return {"done": 0, "total": 0, "next_step": ""}
+        nxt = next((x for x in st if x.get("focus")), None)
+        return {"done": sum(1 for x in st if x["status"] == steps_mod.DONE), "total": len(st),
+                "next_step": nxt["title"] if nxt else ""}
 
     @app.post("/runs")
     def start_run():
