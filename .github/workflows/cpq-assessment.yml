@@ -138,6 +138,14 @@ jobs:
         run: |
           case "$ACTION" in inspect|apply|test|activate|deactivate|use-copy|use-original|settings|check-revision|probe-revision|check-context|rollback) ;; *) echo "Invalid action"; exit 1;; esac
           cpq2rca pricing "$ACTION" --out "runs/$RUN_NAME" --target sf:rca-target
+      - name: Verify the catalog and product rules against CPQ (read-only)
+        if: inputs.rca_auth_secret != ''
+        continue-on-error: true
+        env:
+          RUN_NAME: ${{ inputs.run_name }}
+        run: |
+          cpq2rca verify catalog --out "runs/$RUN_NAME" --target sf:rca-target || true
+          cpq2rca verify rules --out "runs/$RUN_NAME" --target sf:rca-target || true
       - name: Reconcile Revenue Cloud with the load files (read-only)
         continue-on-error: true
         env:

@@ -297,3 +297,4 @@ def test_web_shows_new_data(run):
     trig = next(i for i in r["items"] if i["name"] == "QuoteLineTrigger")
     assert c.get(f"/run/{d.name}/item/{trig['id']}").status_code == 200
     assert "Automation" in c.get(f"/run/{d.name}/items?category=Automation").get_data(as_text=True)
+

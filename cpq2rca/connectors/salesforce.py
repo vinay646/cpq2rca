@@ -322,6 +322,20 @@ class SalesforceConnector(Connector):
             return False, json.dumps(r)[:500]
         return True, ""
 
+    def get_blob(self, path: str) -> str:
+        """Content of a blob field: SOQL returns its link (/services/data/vXX/sobjects/OBJ/ID/FIELD), not the data."""
+        if not path.startswith("/services/data/"):
+            raise ValueError("not a Salesforce blob link")
+        for _ in range(2):
+            r = self.s.get(f"{self.instance_url}{path}", timeout=self.timeout)
+            if r.status_code == 401 and self.token_refresher:
+                self._set_token(self.token_refresher())
+                continue
+            if r.status_code >= 400:
+                raise RuntimeError(f"Salesforce API error {r.status_code}: {r.text[:300]}")
+            return r.content.decode("utf-8", "replace")
+        raise RuntimeError("Salesforce API: login expired")
+
     def rest(self, method: str, path: str, body=None):
         """Call a REST resource under /services/data/vXX.X (e.g. connect/business-rules/expression-set/ID).
         Raises RuntimeError with Salesforce's message on 4xx/5xx."""

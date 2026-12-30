@@ -248,7 +248,14 @@ def rules(conn, ds, run_dir: Path, target_label: str = "", logo=None) -> dict:
         except Exception as e:  # noqa: BLE001
             errors.append(f"Model text of {api_name} could not be read: {str(e)[:120]}")
             return ""
-        return _model_text(next((r.get("ConstraintModel") for r in rows if r.get("DeveloperName") == api_name), ""))
+        raw = next((r.get("ConstraintModel") for r in rows if r.get("DeveloperName") == api_name), "") or ""
+        if isinstance(raw, str) and raw.startswith("/services/data/") and hasattr(conn, "get_blob"):
+            try:  # a blob field: the query gives its link
+                raw = conn.get_blob(raw)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"Model text of {api_name} could not be read: {str(e)[:120]}")
+                return ""
+        return _model_text(raw)
     objs = defaultdict(list)
     for o in _q(conn, "ExpressionSetConstraintObj", ["Id", "ExpressionSetId", "ConstraintModelTag",
                                                     "ConstraintModelTagType"]) or []:
@@ -270,6 +277,11 @@ def rules(conn, ds, run_dir: Path, target_label: str = "", logo=None) -> dict:
         c.add("Constraint models", label, "Product associations (types and ports)", len(want),
               len(want & have), not miss, ("missing: " + ", ".join(miss)) if miss else "")
         text = text_of((active or (vs[0] if vs else {})).get("ApiName"))
+        c.add("Constraint models", label, "Model text readable", "yes",
+              f"{len(text)} characters" if text else "no", None if not text else True,
+              "" if text else "the org did not return the model text: rule checks are skipped")
+        if text and "constraint(" not in text and "type " not in text:
+            errors.append(f"Model text of a model does not look like CML (starts {text[:12]!r}...)")
         for it in m["items"]:
             if it["status"] not in ("Translated", "Partly"):
                 c.add("Rules", f"{label}: {it['source']}", "Rule in the model", "manual", "not translated", None,
