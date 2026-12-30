@@ -59,6 +59,22 @@ The user needs read access to the SBQQ (and optional sbaa) objects. Only describ
 **View Setup and Configuration**; without it that part is reported as incomplete and the rest of the run continues.
 Fields that do not exist in the org's CPQ package version are skipped and logged in the manifest.
 
+## Migration mapping in the app
+
+Each run has a **Mapping** page (also step 2 on Migration steps). Every CPQ configuration item and custom field is
+listed with the tool's suggested Revenue Cloud target. For each row, set the approved target, a decision (Migrate,
+Rebuild by hand, Do not migrate, Decide later), an owner, a review status (Proposed, In review, Approved) and comments.
+You can filter, search and change selected rows in bulk. Every change is kept with who made it and when, in
+`RUN/mapping.json`.
+
+- **Download for client review** gives an Excel workbook (company logo, yellow columns to fill in, drop-down lists).
+  **Import** reads it back; only rows that differ from the app are changed.
+- The loads follow the mapping. Price rules, product rules, option constraints, configuration attributes, discount
+  schedules and block prices marked **Do not migrate** are not created, and custom fields marked so are not added to
+  Revenue Cloud or the pricing context. Bundles are still created by the catalog load (removing one would orphan its
+  options), so for them the decision is a note.
+- Mapping does not lock the other steps, so rehearsals can run while the review goes on.
+
 ## Testing with your own orgs in the app
 
 1. Start the app on your computer: `./start-app.sh` (Mac/Linux) or double-click `start-app.cmd` (Windows). The first

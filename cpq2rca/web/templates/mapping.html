@@ -1,0 +1,68 @@
+{% extends "base.html" %}{% block title %}Mapping{% endblock %}{% block body %}
+<h1>Migration mapping</h1>
+<div class="sub">Decide what each CPQ item and custom field becomes in Revenue Cloud. Every row starts from the tool's
+suggestion; change the target, decision, owner or status, then <b>Save changes</b>. The loads follow it: a rule,
+discount schedule or block price marked <b>Do not migrate</b> is not created, and neither is a custom field marked so.
+Every change is recorded with who and when.</div>
+{% for msg in get_flashed_messages() %}<div class="card small">{{ msg }}</div>{% endfor %}
+{% set sm = m.summary %}
+<div class="grid"><div class="card kpi"><div class="l">Approved</div><div class="v">{{ sm.approved }} / {{ sm.total }}</div></div>
+<div class="card kpi"><div class="l">In review</div><div class="v">{{ sm.in_review }}</div></div>
+<div class="card kpi"><div class="l">Do not migrate</div><div class="v">{{ sm.skipped }}</div></div>
+<div class="card kpi"><div class="l">Decide later</div><div class="v">{{ sm.later }}</div></div></div>
+<div class="progress"><div style="width: {{ (100 * sm.approved / (sm.total or 1))|round|int }}%"></div></div>
+
+<div class="card small"><a class="btn" href="{{ url_for('mapping_xlsx', name=name) }}">Download for client review (Excel)</a>
+<form method="post" action="{{ url_for('mapping_import', name=name) }}" enctype="multipart/form-data" class="inline">
+&nbsp; Import the reviewed workbook: <input type="file" name="file" accept=".xlsx"> <button>Import</button></form>
+<span class="muted">The yellow columns are read back; rows left empty are not changed.</span></div>
+
+<p><a href="{{ url_for('mapping_page', name=name) }}" class="{{ 'chip next' if tab == 'items' else 'chip' }}">Configuration items ({{ m['items']|length }})</a>
+<a href="{{ url_for('mapping_page', name=name, tab='fields') }}" class="{{ 'chip next' if tab == 'fields' else 'chip' }}">Custom fields ({{ m.fields|length }})</a></p>
+
+{% set data = m['items'] if tab == 'items' else m.fields %}
+<form method="post" action="{{ url_for('mapping_save', name=name) }}" id="mapform">
+<input type="hidden" name="kind" value="{{ 'item' if tab == 'items' else 'field' }}">
+<div class="card small filters">Filter:
+{% if tab == 'items' %}<select id="f-cat"><option value="">All categories</option>{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>{% endif %}
+<select id="f-status"><option value="">Any status</option>{% for s_ in statuses %}<option>{{ s_ }}</option>{% endfor %}</select>
+<select id="f-dec"><option value="">Any decision</option>{% for d in decisions %}<option>{{ d }}</option>{% endfor %}</select>
+<input id="f-q" placeholder="Search name or target">
+&nbsp;|&nbsp; Selected rows: <button name="bulk" value="approve">Approve</button> <button name="bulk" value="review">Send to review</button>
+<select name="bulk_dec_pick" id="bulkdec"><option value="">Set decision...</option>{% for d in decisions %}<option>{{ d }}</option>{% endfor %}</select>
+<input name="bulk_owner" placeholder="owner" size="10"> <button name="bulk" value="owner">Set owner</button>
+<label><input type="checkbox" id="selall"> select all shown</label></div>
+{% if tab == 'items' %}<datalist id="targets">{% for t in targets %}<option value="{{ t }}">{% endfor %}</datalist>{% endif %}
+<div class="tbl"><table class="map"><tr><th></th><th>CPQ {{ 'item' if tab == 'items' else 'field' }}</th><th>Suggested</th><th>Approved Revenue Cloud target</th><th>Decision</th><th>Owner</th><th>Status</th><th>Comments</th></tr>
+{% for x in data %}<tr data-cat="{{ x.category or '' }}" data-status="{{ x.status }}" data-dec="{{ x.decision }}" data-q="{{ (x.name ~ ' ' ~ x.target ~ ' ' ~ x.suggested)|lower }}" class="{{ 'skip' if x.decision == 'Do not migrate' }}">
+<td><input type="checkbox" name="sel" value="{{ x.key }}"><input type="hidden" name="key" value="{{ x.key }}"></td>
+<td><b>{{ x.name }}</b>{% if tab == 'items' %}<div class="small muted">{{ x.category }} &middot; {{ x.type }}{% if x.active == false %} &middot; inactive{% endif %}</div>
+<div class="small">{% if x.loaded_by %}<span class="chip">loaded by the tool ({{ x.loaded_by }})</span>{% if not x.skippable %}<div class="muted">the load still creates it: Do not migrate is a note here</div>{% endif %}{% else %}<span class="chip">manual in Revenue Cloud</span>{% endif %}</div>
+{% else %}<div class="small muted">{{ x.label }}</div><div class="small">Used by {{ x.used_by|length }}: {{ x.used_by[:3]|join(', ') }}{% if x.used_by|length > 3 %}...{% endif %}</div>{% endif %}</td>
+<td class="small">{{ x.suggested }}{% if x.approach %}<div class="muted">{{ x.approach }}</div>{% endif %}</td>
+<td><input name="target|{{ x.key }}" value="{{ x.target }}" {{ 'list=targets' if tab == 'items' }} class="wide"><input type="hidden" name="o_target|{{ x.key }}" value="{{ x.target }}"></td>
+<td><select name="decision|{{ x.key }}">{% for d in decisions %}<option {{ 'selected' if d == x.decision }}>{{ d }}</option>{% endfor %}</select><input type="hidden" name="o_decision|{{ x.key }}" value="{{ x.decision }}"></td>
+<td><input name="owner|{{ x.key }}" value="{{ x.owner }}" size="10"><input type="hidden" name="o_owner|{{ x.key }}" value="{{ x.owner }}"></td>
+<td><select name="status|{{ x.key }}">{% for s_ in statuses %}<option {{ 'selected' if s_ == x.status }}>{{ s_ }}</option>{% endfor %}</select><input type="hidden" name="o_status|{{ x.key }}" value="{{ x.status }}">
+{% if x.at %}<div class="small muted">{{ x.by }}, {{ x.at|nicedate }}</div>{% endif %}</td>
+<td><textarea name="comment|{{ x.key }}" rows="2">{{ x.comment }}</textarea><input type="hidden" name="o_comment|{{ x.key }}" value="{{ x.comment }}"></td></tr>{% endfor %}
+</table></div>
+<p><button>Save changes</button> <span class="small muted" id="dirty"></span></p></form>
+
+{% if m.history %}<details><summary class="small">Change history (last {{ m.history|length }})</summary><div class="tbl"><table class="small"><tr><th>When</th><th>Who</th><th>Row</th><th>Change</th></tr>
+{% for h in m.history|reverse %}<tr><td>{{ h.at|nicedate }}</td><td>{{ h.by }}</td><td>{{ h.key }}</td><td>{% for k, v in h.change.items() %}{{ k }}: {{ v[0] or '-' }} &rarr; {{ v[1] or '-' }}<br>{% endfor %}</td></tr>{% endfor %}</table></div></details>{% endif %}
+<script>
+(function(){
+  const rows=[...document.querySelectorAll('table.map tr[data-q]')];
+  const get=id=>{const e=document.getElementById(id);return e?e.value:''};
+  function apply(){const c=get('f-cat'),s=get('f-status'),d=get('f-dec'),q=get('f-q').toLowerCase();
+    for(const r of rows){r.hidden=(c&&r.dataset.cat!==c)||(s&&r.dataset.status!==s)||(d&&r.dataset.dec!==d)||(q&&!r.dataset.q.includes(q));}}
+  for(const id of ['f-cat','f-status','f-dec','f-q']){const e=document.getElementById(id);if(e)e.addEventListener('input',apply);}
+  document.getElementById('selall').addEventListener('change',e=>{for(const r of rows)if(!r.hidden)r.querySelector('input[name=sel]').checked=e.target.checked;});
+  const bd=document.getElementById('bulkdec');bd.addEventListener('change',()=>{if(!bd.value)return;const b=document.createElement('input');b.type='hidden';b.name='bulk';b.value=bd.value;document.getElementById('mapform').appendChild(b);document.getElementById('mapform').submit();});
+  let dirty=false;document.getElementById('mapform').addEventListener('input',e=>{if(e.target.closest('tr[data-q]')&&e.target.name!=='sel'){dirty=true;document.getElementById('dirty').textContent='Unsaved changes';}});
+  document.getElementById('mapform').addEventListener('submit',()=>{dirty=false;});
+  window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+})();
+</script>
+{% endblock %}

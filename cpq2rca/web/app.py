@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, Response, abort, flash, redirect, render_template, request, send_file, session, url_for
 
-from .. import __version__, org_connections, pipeline
+from .. import __version__, mapping, org_connections, pipeline
 from ..catalog import BY_NAME, CATEGORY_ORDER
 from ..report.branding import COMPANY, logo_path
 from . import oauth
@@ -109,6 +109,7 @@ def create_app(runs_dir="runs", password: str | None = None,
         if tester_mode:
             log.warning("CPQ2RCA_SECRET_KEY is not set: testers must reconnect after every server restart.")
     app.secret_key = secret
+    app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024  # mapping workbook uploads
     app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                       SESSION_COOKIE_SECURE=bool(cfg and (cfg.callback_url or "").startswith("https://")))
 
@@ -437,7 +438,7 @@ def create_app(runs_dir="runs", password: str | None = None,
         from ..model import Dataset
 
         r = load(name)
-        tr = pricing_load.translate(Dataset(run_path(name)))
+        tr = pricing_load.translate(Dataset(run_path(name), use_mapping=True))
         p = run_path(name) / "pricing"
         from ..steps import pricing_stages
         last = read_json(p / "last_result.json")
@@ -452,7 +453,7 @@ def create_app(runs_dir="runs", password: str | None = None,
         from ..model import Dataset
 
         r = load(name)
-        tr = rules_load.translate(Dataset(run_path(name)))
+        tr = rules_load.translate(Dataset(run_path(name), use_mapping=True))
         last = read_json(run_path(name) / "rules" / "last_result.json")
         return render_template("rules.html", name=name, r=r, s=r["summary"], tr=tr, last=last)
 
@@ -560,20 +561,20 @@ def create_app(runs_dir="runs", password: str | None = None,
                         job["log"].append(f"Lookups resolved {r['lookups']['resolved']} of {r['lookups']['total']}; "
                                           f"CPQ products in Revenue Cloud: {r['product_match']['by_status']}")
                     elif action == "catalog_plan":
-                        r = catalog_load.write_plan(conn, Dataset(base), base, t["label"])
+                        r = catalog_load.write_plan(conn, Dataset(base, use_mapping=True), base, t["label"])
                         job["log"].append(f"To create: {r['counts']}")
                         job["log"] += [f"note: {n}" for n in r["notes"]]
                     elif action == "catalog_apply":
-                        r = catalog_load.apply(conn, Dataset(base), base, t["label"])
-                        catalog_load.write_plan(conn, Dataset(base), base, t["label"])
+                        r = catalog_load.apply(conn, Dataset(base, use_mapping=True), base, t["label"])
+                        catalog_load.write_plan(conn, Dataset(base, use_mapping=True), base, t["label"])
                         job["log"].append(f"Created: {r['created']}")
                         job["log"] += [f"error: {e['object']} {e['source']}: {e['error']}" for e in r["errors"][:50]]
                     elif action == "rules_plan":
-                        r = rules_load.write_plan(Dataset(base), base)
+                        r = rules_load.write_plan(Dataset(base, use_mapping=True), base)
                         job["log"].append(f"{r['models']} constraint model(s); rules {r['counts']}")
                     elif action == "rules_apply":
-                        rules_load.write_plan(Dataset(base), base)
-                        r = rules_load.apply(conn, Dataset(base), base, t["label"])
+                        rules_load.write_plan(Dataset(base, use_mapping=True), base)
+                        r = rules_load.apply(conn, Dataset(base, use_mapping=True), base, t["label"])
                         job["log"].append(f"Created: {r['created']}")
                         job["log"] += [f"error: {e['source']}: {e['error']}" for e in r["errors"][:50]]
                     elif action == "rules_rollback":
@@ -581,12 +582,12 @@ def create_app(runs_dir="runs", password: str | None = None,
                         job["log"].append(f"Deleted: {r['deleted']}")
                         job["log"] += [f"error: {e['object']} {e['id']}: {e['error']}" for e in r["errors"][:50]]
                     elif action == "pricing_plan":
-                        r = pricing_load.write_plan(Dataset(base), base)
+                        r = pricing_load.write_plan(Dataset(base, use_mapping=True), base)
                         job["log"].append(f"{r['schedules']} discount schedule(s), {r['tiers']} tier(s); "
                                           f"price rules {r['rules']}")
                     elif action == "pricing_apply":
-                        pricing_load.write_plan(Dataset(base), base)
-                        r = pricing_load.apply(conn, Dataset(base), base, t["label"])
+                        pricing_load.write_plan(Dataset(base, use_mapping=True), base)
+                        r = pricing_load.apply(conn, Dataset(base, use_mapping=True), base, t["label"])
                         job["log"].append(f"Created: {r['created']}")
                         job["log"] += [f"{m} tiers: {how}" for m, how in r["schedules"].items()]
                         cx = r.get("context") or {}
@@ -614,7 +615,7 @@ def create_app(runs_dir="runs", password: str | None = None,
                         job["log"] += [f"error: {e.get('object')} {e.get('id', '')}: {e.get('error')}"
                                        for e in r["errors"][:50]]
                     elif action == "pricing_check_context":
-                        r = pricing_load.context_check(conn, Dataset(base), base)
+                        r = pricing_load.context_check(conn, Dataset(base, use_mapping=True), base)
                         job["log"].append(f"Context {r.get('context')} used by {r.get('procedure')}")
                         for x in r["fields"]:
                             job["log"].append(
@@ -623,7 +624,7 @@ def create_app(runs_dir="runs", password: str | None = None,
                                 f"quotes from {x['filled_from'] or 'nothing'}")
                         job["log"] += [f"error: {e}" for e in r["errors"]]
                     elif action == "pricing_test":
-                        r = pricing_load.test_procedure(conn, Dataset(base), base)
+                        r = pricing_load.test_procedure(conn, Dataset(base, use_mapping=True), base)
                         ok = sum(1 for x in r["lines"] if str(x.get("verdict", "")).startswith("match"))
                         job["log"].append(f"{ok} of {len(r['lines'])} sample line(s) match CPQ")
                         job["log"] += [f"Line {x['line']}: rule {x['rule']}, {x['case']} -> {x['verdict']}"
@@ -650,7 +651,7 @@ def create_app(runs_dir="runs", password: str | None = None,
                         job["log"] += [f"error: {e}" for e in r["errors"]]
                     elif action == "catalog_rollback":
                         r = catalog_load.rollback(conn, base, t["label"])
-                        catalog_load.write_plan(conn, Dataset(base), base, t["label"])
+                        catalog_load.write_plan(conn, Dataset(base, use_mapping=True), base, t["label"])
                         job["log"].append(f"Deleted: {r['deleted']}")
                         job["log"] += [f"error: {e['object']} {e['id']}: {e['error']}" for e in r["errors"][:50]]
                     else:
@@ -668,6 +669,69 @@ def create_app(runs_dir="runs", password: str | None = None,
 
         threading.Thread(target=work, daemon=True).start()
         return redirect(url_for("steps_page", name=name))
+
+    # ------------------------------------------------- Migration mapping (review every item and field)
+    def who() -> str:
+        v = viewer()
+        return (v or {}).get("username") or ("admin" if tester_mode else "local user")
+
+    @app.route("/run/<name>/mapping")
+    def mapping_page(name):
+        r = load(name)
+        m = mapping.rows(run_path(name), r)
+        tab = "fields" if request.args.get("tab") == "fields" else "items"
+        return render_template("mapping.html", name=name, r=r, s=r["summary"], m=m, tab=tab,
+                               decisions=mapping.DECISIONS, statuses=mapping.STATUSES,
+                               targets=sorted({x["suggested"] for x in m["items"] if x["suggested"]}),
+                               categories=sorted({x["category"] for x in m["items"]}))
+
+    @app.post("/run/<name>/mapping")
+    def mapping_save(name):
+        base = run_path(name)
+        kind = "field" if request.form.get("kind") == "field" else "item"
+        bulk = request.form.get("bulk")
+        sel = set(request.form.getlist("sel"))
+        keys = request.form.getlist("key")
+        ups = {}
+        for k in keys:
+            row = {f: request.form.get(f"{f}|{k}", "") for f in ("target", "decision", "owner", "status", "comment")}
+            orig = {f: request.form.get(f"o_{f}|{k}", "") for f in row}
+            if bulk and k in sel:
+                if bulk == "approve":
+                    row["status"] = "Approved"
+                elif bulk == "review":
+                    row["status"] = "In review"
+                elif bulk in mapping.DECISIONS:
+                    row["decision"] = bulk
+                if bulk == "owner":
+                    row["owner"] = request.form.get("bulk_owner", "")
+                ups[k] = row
+            elif row != orig:
+                ups[k] = row
+        n = mapping.save(base, kind, ups, who())
+        flash(f"Saved {n} change(s)." if n else "Nothing changed.")
+        return redirect(url_for("mapping_page", name=name, tab="fields" if kind == "field" else "items"))
+
+    @app.route("/run/<name>/mapping.xlsx")
+    def mapping_xlsx(name):
+        base = run_path(name)
+        p = mapping.write_xlsx(base, load(name), base / "mapping" / "Migration_Mapping.xlsx", logo=logo_path())
+        return send_file(p, as_attachment=True, download_name=f"{name}-Migration_Mapping.xlsx")
+
+    @app.post("/run/<name>/mapping/import")
+    def mapping_import(name):
+        base = run_path(name)
+        f = request.files.get("file")
+        if not f or not f.filename.lower().endswith(".xlsx"):
+            flash("Choose the mapping workbook (.xlsx).")
+        else:
+            try:
+                r = mapping.import_xlsx(base, f.stream, who())
+                flash(f"Imported: {r['items']} item and {r['fields']} field change(s)."
+                      + (" Problems: " + "; ".join(r["errors"][:5]) if r["errors"] else ""))
+            except Exception as e:  # noqa: BLE001 - unreadable workbook, shown to the user
+                flash(f"Could not read the workbook: {e.__class__.__name__}")
+        return redirect(url_for("mapping_page", name=name))
 
     @app.route("/run/<name>/fields")
     def fields(name):

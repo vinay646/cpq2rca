@@ -142,7 +142,7 @@ def test_migration_steps_page(run_dir, tmp_path):
     assert st["catalog"] == steps.DONE and st["rules"] == steps.NEXT and st["pricing"] == steps.NEXT
     c = webapp.create_app(runs).test_client()
     page = c.get("/run/demo/steps").get_data(as_text=True)
-    assert "Migration steps" in page and "Products, selling models" in page and "3 of 7 done" in page
+    assert "Migration steps" in page and "Products, selling models" in page and "3 of 8 done" in page
     assert c.get("/run/demo/download/catalog/Catalog_Load_Plan.xlsx").status_code == 200
 
 

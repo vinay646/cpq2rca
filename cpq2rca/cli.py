@@ -145,7 +145,7 @@ def main(argv=None):
         from .model import Dataset
 
         out = Path(args.out)
-        s = rules_load.write_plan(Dataset(out), out, logo=args.logo)
+        s = rules_load.write_plan(Dataset(out, use_mapping=True), out, logo=args.logo)
         print(f"Product rules: {s['models']} constraint model(s) | rules {s['counts']} -> {out / 'rules'}")
         plan = json.loads((out / "rules" / "plan.json").read_text())
         why = Counter(re.sub(r"'[^']*'|\b[A-Z0-9][A-Z0-9_-]{2,}\b", "X", n)  # reasons without names or codes
@@ -158,7 +158,7 @@ def main(argv=None):
                 raise SystemExit("--target is required for apply and rollback")
             conn = make_connector(args.target)
             if args.action == "apply":
-                r = rules_load.apply(conn, Dataset(out), out, args.target)
+                r = rules_load.apply(conn, Dataset(out, use_mapping=True), out, args.target)
                 print(f"Rules apply: created {r['created']} | errors {len(r['errors'])}")
             else:
                 r = rules_load.rollback(conn, out, args.target)
@@ -173,7 +173,7 @@ def main(argv=None):
         from .model import Dataset
 
         out = Path(args.out)
-        s = pricing_load.write_plan(Dataset(out), out, logo=args.logo)
+        s = pricing_load.write_plan(Dataset(out, use_mapping=True), out, logo=args.logo)
         print(f"Pricing: {s['schedules']} discount schedule(s), {s['tiers']} tier record(s) | price rules "
               f"{s['rules']} | block prices {s['block_prices']} -> {out / 'pricing'}")
         plan = json.loads((out / "pricing" / "plan.json").read_text())
@@ -211,7 +211,7 @@ def main(argv=None):
                 print(f"  error: {e}")
             return
         if args.action == "check-context":
-            r = pricing_load.context_check(make_connector(args.target), Dataset(out), out)
+            r = pricing_load.context_check(make_connector(args.target), Dataset(out, use_mapping=True), out)
             print(f"Context check: {r.get('context')} for {r.get('procedure')}; {r.get('counts')}; "
                   f"mappings {r.get('mappings')}; errors {len(r['errors'])}")
             print(f"  ctx info: {r.get('context_info')} missing fields {r.get('missing_fields')}")
@@ -266,7 +266,7 @@ def main(argv=None):
                 print(f"  error: {e}")
             return
         if args.action == "test":
-            r = pricing_load.test_procedure(make_connector(args.target), Dataset(out), out)
+            r = pricing_load.test_procedure(make_connector(args.target), Dataset(out, use_mapping=True), out)
             print(f"Pricing test: {len(r['lines'])} line(s), copy switched off again: {r.get('switched_off_again')}, "
                   f"errors {len(r['errors'])}")
             for ln in r["lines"]:  # no product codes or prices in logs
@@ -285,7 +285,7 @@ def main(argv=None):
                 raise SystemExit("--target is required for apply and rollback")
             conn = make_connector(args.target)
             if args.action == "apply":
-                r = pricing_load.apply(conn, Dataset(out), out, args.target)
+                r = pricing_load.apply(conn, Dataset(out, use_mapping=True), out, args.target)
                 print(f"Pricing apply: created {r['created']} | schedules {r['schedules']} | refreshed "
                       f"{r['refreshed']} | errors {len(r['errors'])}")
                 cx = r.get("context") or {}
@@ -325,9 +325,9 @@ def main(argv=None):
 
         conn, out = make_connector(args.target), Path(args.out)
         if args.action == "plan":
-            s = catalog_load.write_plan(conn, Dataset(out), out, args.target, logo=args.logo)
+            s = catalog_load.write_plan(conn, Dataset(out, use_mapping=True), out, args.target, logo=args.logo)
         elif args.action == "apply":
-            s = catalog_load.apply(conn, Dataset(out), out, args.target)
+            s = catalog_load.apply(conn, Dataset(out, use_mapping=True), out, args.target)
         else:
             s = catalog_load.rollback(conn, out, args.target)
         if args.action in ("plan", "apply"):
