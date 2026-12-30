@@ -395,6 +395,11 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
             ok, msg = conn.invoke_action("refreshDecisionTable", {"DecisionTableApiName": TABLES[m]})
             (ledger["refreshed"] if ok else ledger["errors"]).append(
                 TABLES[m] if ok else {"object": "DecisionTable", "source": TABLES[m], "error": msg})
+    if hasattr(conn, "rest"):  # custom CPQ fields the rules read: Revenue Cloud fields + context attributes
+        from . import context_load
+        cx = context_load.apply(conn, ds, run_dir, target_label)
+        ledger["context"] = {k: cx.get(k) for k in ("fields", "created", "reused", "skipped", "notes", "tags")}
+        ledger["errors"] += [{"object": "Context", "source": "context apply", "error": e} for e in cx["errors"]]
     if hasattr(conn, "rest"):  # the pricing procedure copy with the price rules
         pr = apply_procedure(conn, ds, run_dir, target_label)
         ledger["procedure"] = {k: pr.get(k) for k in ("base", "inserted_before", "created", "added", "skipped",
@@ -411,7 +416,8 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
     while (out / f"{stem}.json").exists():
         stem, n = f"ledger-{ledger['at'].replace(':', '')}-{n}", n + 1
     (out / f"{stem}.json").write_text(json.dumps(ledger, indent=1))
-    result = {k: ledger.get(k) for k in ("action", "at", "target", "errors", "schedules", "refreshed", "procedure")}
+    result = {k: ledger.get(k) for k in ("action", "at", "target", "errors", "schedules", "refreshed", "procedure",
+                                         "context")}
     result["created"] = ledger["created_counts"]
     (out / "last_result.json").write_text(json.dumps(result, indent=1))
     return result
@@ -466,6 +472,9 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
             deleted["DecisionTable"] += tb["deleted"]
         errors += tb["errors"]
     result = {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted), "errors": errors}
+    if hasattr(conn, "rest"):
+        from . import context_load
+        result["context_kept"] = context_load.rollback(conn, run_dir)["notes"]
     out = Path(run_dir) / "pricing"
     out.mkdir(parents=True, exist_ok=True)
     (out / "last_result.json").write_text(json.dumps(result, indent=1))
@@ -650,6 +659,9 @@ def _context_summary(c: dict) -> dict:
 def _tag_map(run_dir) -> dict:
     """CPQ field -> context tag. Defaults plus pricing/tag_map.json (e.g. {"Employee_Count__c": "EmployeeCount"})."""
     m = {**LINE_TAGS, **HEADER_TAGS}
+    ctx_tags = Path(run_dir) / "pricing" / "context_tags.json"  # fields added to the context by context apply
+    if ctx_tags.exists():
+        m.update(json.loads(ctx_tags.read_text()))
     f = Path(run_dir) / "pricing" / "tag_map.json"
     if f.exists():
         m.update(json.loads(f.read_text()))
@@ -851,15 +863,16 @@ def apply_procedure(conn, ds, run_dir: Path, target_label: str = "") -> dict:
         return res
     lookups = [it for it in tr["rules"] if it["status"] != "Not migrated" and it.get("lookup")]
     ctx, products, recipe = {}, {}, None
+    try:
+        cid = (d.get("contextDefinitions") or [{}])[0].get("id")
+        ctx = _context_tags(_context_summary(conn.rest("GET", f"connect/context-definitions/{cid}"))["nodes"])
+        tags = {**_custom_tags(ctx, ds), **tags}
+    except RuntimeError as e:
+        res["errors"].append({"object": "ContextDefinition", "source": "pricing context", "error": str(e)[:300]})
     if lookups:
         left = rollback_tables(conn)  # tables an earlier, unfinished load left (the copy does not exist)
         if left["deleted"]:
             res.setdefault("repairs", []).append(f"removed {left['deleted']} lookup table(s) left by an earlier load")
-        try:
-            cid = (d.get("contextDefinitions") or [{}])[0].get("id")
-            ctx = _context_tags(_context_summary(conn.rest("GET", f"connect/context-definitions/{cid}"))["nodes"])
-        except RuntimeError as e:
-            res["errors"].append({"object": "ContextDefinition", "source": "pricing context", "error": str(e)[:300]})
         products = {p["ExternalId"][len(MARK):]: p["Id"] for p in _q(conn, "Product2", ["Id", "ExternalId"]) or []
                     if (p.get("ExternalId") or "").startswith(MARK)}
         try:
@@ -886,6 +899,7 @@ def apply_procedure(conn, ds, run_dir: Path, target_label: str = "") -> dict:
                     t = create_table(conn, spec, recipe)
                     t.update(rule=it["rule"], banded=spec["banded"], skipped_rows=spec["skipped_rows"],
                              matched=spec["matched"], inputs=[f"{c['name']} {c['operator']} {c['tag']}"
+                                                              + (f" ({c['node']})" if c.get("node") else "")
                                                               for c in spec["inputs"]])
                     res["tables"].append(t)
                     if t.get("error"):
@@ -1074,6 +1088,7 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         cdef = conn.rest("GET", f"connect/context-definitions/{ctx_id}")
         mapping = _find_mapping(cdef)
         ctx = _context_tags(_context_summary(cdef)["nodes"])
+        tags = {**_custom_tags(ctx, ds), **tags}
     except RuntimeError as e:
         res["errors"].append(f"read context: {e}"[:500])
         return res
@@ -1138,6 +1153,10 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                     if c["node"] == "SalesTransaction":
                         if c["operator"] in ("GreaterOrEqual", "Equals", "LessOrEqual"):
                             hdr[c["tag"]] = row[c["name"]]
+                    elif c["node"] == "SalesTransactionItem" and c["tag"].endswith("__c"):
+                        # a field context apply added: attribute and tag share its name
+                        if c["operator"] in ("GreaterOrEqual", "Equals", "LessOrEqual"):
+                            ln[c["tag"]] = row[c["name"]]
                     elif c["tag"] not in ("Product",):
                         ok = False  # a line input other than the product: not covered by the sample yet
                 if not ok:
@@ -1300,8 +1319,27 @@ def _norm(s: str) -> str:
 
 
 def _context_tags(ctx_nodes: dict) -> dict:
-    """normalized name -> (tag, node) for the pricing context's tags."""
-    return {_norm(t): (t, node) for node, ts in (ctx_nodes or {}).items() for t in ts}
+    """normalized name -> (tag, node) for the pricing context's tags; custom (__c) ones only under "@<exact name>"
+    (normalizing drops __c, so Employee_Count__c would collide with the standard EmployeeCount)."""
+    out = {}
+    for node, ts in (ctx_nodes or {}).items():
+        for t in ts:
+            out["@" + t] = (t, node)
+            if not t.endswith("__c"):
+                out.setdefault(_norm(t), (t, node))
+    return out
+
+
+def _custom_tags(ctx: dict, ds) -> dict:
+    """CPQ custom field -> context attribute of exactly that name at the same level (what context apply adds)."""
+    from .context_load import cpq_level
+    out = {}
+    for k, (t, node) in ctx.items():
+        if k.startswith("@") and t.endswith("__c"):
+            lvl = cpq_level(ds, t)
+            if (lvl, node) in (("line", "SalesTransactionItem"), ("header", "SalesTransaction")):
+                out[t] = t
+    return out
 
 
 def build_lookup_table(it: dict, n: int, tags: dict, ctx: dict, ds, products: dict) -> tuple[dict | None, str]:
@@ -1324,9 +1362,14 @@ def build_lookup_table(it: dict, n: int, tags: dict, ctx: dict, ds, products: di
     taken, cols, matched = set(), [], []
     for tf, lf, op in lk["cols"]:
         tag = tags.get(tf) or tags.get(_field(tf))
-        node = None
+        node = (ctx.get("@" + tag) or ctx.get(_norm(tag)) or (None, None))[1] if tag else None
         if not tag and _norm(tf) in ctx:
             tag, node = ctx[_norm(tf)]
+            from .context_load import cpq_level
+            lvl = cpq_level(ds, tf)
+            if (lvl, node) in (("line", "SalesTransaction"), ("header", "SalesTransactionItem")):
+                return None, (f"{tf} is on the CPQ quote {'line' if lvl == 'line' else 'header'}, but the context field "
+                              f"with that name ({tag}) is on the other level: add it with pricing context apply")
             matched.append(f"{tf} -> {tag} (same name in the pricing context)")
         if not tag:
             return None, f"no Revenue Cloud tag for {tf} (add it in pricing/tag_map.json)"
