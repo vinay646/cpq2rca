@@ -424,7 +424,9 @@ def create_app(runs_dir="runs", password: str | None = None,
     STEP_ACTIONS = {"resolve": "Check the Revenue Cloud org", "catalog_plan": "Plan the catalog load",
                     "catalog_apply": "Create the catalog in Revenue Cloud",
                     "catalog_rollback": "Roll back the catalog (and its product rules)",
+                    "catalog_verify": "Verify the catalog against CPQ",
                     "rules_plan": "Translate the product rules", "rules_apply": "Create the constraint models",
+                    "rules_verify": "Verify the constraint models against CPQ",
                     "rules_rollback": "Roll back the constraint models", "pricing_plan": "Plan the pricing",
                     "pricing_apply": "Create discount tiers, context fields and the pricing procedure copy",
                     "pricing_check_context": "Check the pricing context",
@@ -579,6 +581,16 @@ def create_app(runs_dir="runs", password: str | None = None,
                         catalog_load.write_plan(conn, Dataset(base, use_mapping=True), base, t["label"])
                         job["log"].append(f"Created: {r['created']}")
                         job["log"] += [f"error: {e['object']} {e['source']}: {e['error']}" for e in r["errors"][:50]]
+                    elif action in ("catalog_verify", "rules_verify"):
+                        from .. import verify
+                        area = action.split("_")[0]
+                        r = getattr(verify, area)(conn, Dataset(base, use_mapping=True), base, t["label"])
+                        s = r["summary"]
+                        job["log"].append(f"{s['verdict']}: {s['passed']} passed, {s['failed']} failed")
+                        job["log"] += [f"{a}: {v['passed']} passed, {v['failed']} failed" for a, v in s["by_area"].items()]
+                        job["log"] += [f"failed: {x['item']} - {x['check']}: expected {x['expected']}, found {x['found']}"
+                                       for x in r["checks"] if x["ok"] is False][:50]
+                        job["log"] += [f"note: {e}" for e in r["errors"]]
                     elif action == "rules_plan":
                         r = rules_load.write_plan(Dataset(base, use_mapping=True), base)
                         job["log"].append(f"{r['models']} constraint model(s); rules {r['counts']}")
@@ -809,7 +821,8 @@ def create_app(runs_dir="runs", password: str | None = None,
             return send_file(base / fname, as_attachment=True)
         if fname == "documents/Quote_Document_Template.docx" and (base / fname).is_file():
             return send_file(base / fname, as_attachment=True, download_name=f"{name}-Quote_Document_Template.docx")
-        if fname in ("catalog/Catalog_Load_Plan.xlsx", "rules/Product_Rules_Plan.xlsx", "pricing/Pricing_Plan.xlsx") and (base / fname).is_file():
+        if fname in ("catalog/Catalog_Load_Plan.xlsx", "rules/Product_Rules_Plan.xlsx", "pricing/Pricing_Plan.xlsx",
+                     "catalog/Verify_Catalog.xlsx", "rules/Verify_Rules.xlsx") and (base / fname).is_file():
             return send_file(base / fname, as_attachment=True)
         if fname not in allowed:
             abort(404)

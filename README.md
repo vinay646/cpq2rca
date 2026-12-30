@@ -79,6 +79,22 @@ come in two phases:
 
 Every review page ends with a bar showing the review order and a **Next** button.
 
+## Verify against CPQ
+
+After **Create in Revenue Cloud**, click **Verify against CPQ (read-only)** on the step, or run
+`cpq2rca verify catalog|rules --out RUN --target sf:ALIAS`. A load step counts as done only when a verify run after
+the load passed.
+
+- **Catalog**: every active CPQ product is in Revenue Cloud with the same name, family, product type, selling model
+  and standard price, and is in a catalog category. Every bundle option has the same group, quantity, min and max,
+  required, selected-by-default and price-included settings, and every group has the same min and max options.
+  Products the org already had (same product code) are shown, not failed: the tool never changes them.
+- **Product rules**: every bundle with translated rules has its constraint model, active, with all its product
+  associations, and the model text in the org holds every translated rule. Rules left for manual rebuild are listed.
+
+`Verify_Catalog.xlsx` and `Verify_Rules.xlsx` (company logo) list every check with the CPQ value and the Revenue Cloud
+value, failed checks first. The command line prints counts and check names only, never product codes or values.
+
 ## Approvals and quote documents
 
 - **Approval check.** The extraction lists standard Salesforce approval processes on the CPQ and quote objects

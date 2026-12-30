@@ -51,11 +51,23 @@ def pricing_stages(run_dir: Path) -> dict:
             "list": [{"label": a, "done": b, "note": c} for a, b, c in stages]}
 
 
+
+def _verified(ver: dict | None, last: dict) -> tuple[str, str, str]:
+    """A load counts as done only when a verify run after it passed: (status, summary suffix, next)."""
+    if not ver or (ver.get("at") or "") < (last.get("at") or ""):
+        return ATTENTION, " Not verified yet.", "Click Verify against CPQ: it checks every record the load created."
+    s = ver.get("summary") or {}
+    if s.get("failed"):
+        return ATTENTION, f" Verify: {s['failed']} check(s) failed, {s.get('passed', 0)} passed.", \
+            "Open the Verify workbook (failed checks are at the top), fix them, and verify again."
+    return DONE, f" Verified: all {s.get('passed', 0)} checks passed.", ""
+
 def steps(run_dir: Path, analysis: dict) -> list[dict]:
     run_dir = Path(run_dir)
     tc = _read(run_dir / "target_check.json")
     cat_plan = _read(run_dir / "catalog" / "plan.json")
     cat_last = _read(run_dir / "catalog" / "last_result.json")
+    cat_ver = _read(run_dir / "catalog" / "verify.json")
     recon = _read(run_dir / "reconciliation.json")
     s = analysis.get("summary", {})
     counts = s.get("record_counts") or {}
@@ -117,9 +129,10 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
     if not connected:
         st, summ, nxt = LOCKED, "Needs the Revenue Cloud org connected first (step 'Connect the Revenue Cloud org').", ""
     elif cat_last and cat_last.get("action") == "apply" and created.get("Product2") and not cat_last.get("errors"):
-        st = DONE
         summ = f"Loaded {cat_last['at'][:10]}: " + ", ".join(f"{v} {k}" for k, v in created.items()) + "."
-        nxt = "Check the products in Revenue Cloud. To test again: rollback, then apply."
+        st, extra, nxt = _verified(cat_ver, cat_last)
+        summ += extra
+        nxt = nxt or "Open a few products and bundles in Revenue Cloud. To test again: roll back, then create."
     elif cat_last and cat_last.get("action") == "apply":
         st = ATTENTION
         summ = (f"Last load {cat_last['at'][:10]}: created " + (", ".join(f"{v} {k}" for k, v in created.items())
@@ -141,26 +154,35 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
                "apply. Rollback removes everything the tool created.")
     out.append({"key": "catalog", "title": "Products, selling models, price book entries and bundles", "status": st,
                 "summary": summ, "next": nxt,
-                "links": [("Catalog_Load_Plan.xlsx", "file:catalog/Catalog_Load_Plan.xlsx")] if cat_plan else []})
-    catalog_done = st == DONE
+                "links": ([("Catalog_Load_Plan.xlsx", "file:catalog/Catalog_Load_Plan.xlsx")] if cat_plan else [])
+                + ([("Verify_Catalog.xlsx", "file:catalog/Verify_Catalog.xlsx")] if cat_ver else [])})
+    catalog_done = bool(cat_last and cat_last.get("action") == "apply" and created.get("Product2")
+                        and not cat_last.get("errors"))  # loaded: later steps unlock; done also needs verify
 
     # 4. Product rules, 5. Pricing (not built yet)
     nr = sum(counts.get(o, 0) for o in ("SBQQ__ProductRule__c", "SBQQ__OptionConstraint__c",
                                          "SBQQ__ConfigurationRule__c"))
     r_plan = _read(run_dir / "rules" / "plan.json")
     r_last = _read(run_dir / "rules" / "last_result.json")
+    r_ver = _read(run_dir / "rules" / "verify.json")
     links = [("Rule translation", "rules_page")]
     if r_plan:
         links.append(("Product_Rules_Plan.xlsx", "file:rules/Product_Rules_Plan.xlsx"))
+    if r_ver:
+        links.append(("Verify_Rules.xlsx", "file:rules/Verify_Rules.xlsx"))
     if not catalog_done:
         st, summ, nxt = LOCKED, f"{nr} CPQ product rule / option constraint record(s).", "Needs the products loaded first (step 'Products, selling models...')."
     elif r_last and r_last.get("action") == "apply":
         c = r_last.get("created") or {}
-        st = DONE if c.get("Active models") and not r_last["errors"] else ATTENTION
+        ok = c.get("Active models") and not r_last["errors"]
         summ = (f"Loaded {r_last['at'][:10]}: {c.get('Active models', 0)} active constraint model(s), "
                 f"{c.get('ExpressionSetConstraintObj', 0)} product associations, {len(r_last['errors'])} error(s).")
-        nxt = ("Open a bundle in the Revenue Cloud configurator and try each rule. To test again: roll back, then "
-               "create." if st == DONE else "Fix the errors shown, roll back and create again.")
+        if ok:
+            st, extra, nxt = _verified(r_ver, r_last)
+            summ += extra
+            nxt = nxt or "Open each bundle in the Revenue Cloud configurator and try its rules."
+        else:
+            st, nxt = ATTENTION, "Fix the errors shown, roll back and create again."
     else:
         tc = (r_plan or {}).get("counts") or {}
         st = NEXT

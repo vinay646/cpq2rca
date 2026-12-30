@@ -122,6 +122,11 @@ def main(argv=None):
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
+    p = sub.add_parser("verify", help="check what the loads created in Revenue Cloud against CPQ (read-only)")
+    p.add_argument("area", choices=["catalog", "rules"])
+    p.add_argument("--out", required=True)
+    p.add_argument("--target", required=True, help="Revenue Cloud org: sf:ALIAS | token | folder:PATH")
+    p.add_argument("--logo")
     p = sub.add_parser("serve")
     p.add_argument("--runs", default="runs")
     p.add_argument("--host", default="127.0.0.1")
@@ -137,6 +142,26 @@ def main(argv=None):
 
     if args.cmd == "serve":
         serve(args.runs, args.host, args.port)
+        return
+    if args.cmd == "verify":
+        from collections import Counter
+
+        from . import verify
+        from .model import Dataset
+
+        out = Path(args.out)
+        r = getattr(verify, args.area)(make_connector(args.target), Dataset(out, use_mapping=True), out, args.target,
+                                       logo=args.logo)
+        s = r["summary"]
+        print(f"Verify {args.area}: {s['verdict']} | passed {s['passed']} failed {s['failed']} -> {out / args.area}")
+        for a, v in s["by_area"].items():
+            print(f"  {a}: {v}")
+        for (a, chk), n in Counter((x["area"], x["check"]) for x in r["checks"] if x["ok"] is False).most_common(15):
+            print(f"  failed ({n}x) {a}: {chk}")  # check names only: no product codes or values in logs
+        for e in r["errors"]:
+            print(f"  note: {re.sub(r'of [A-Za-z0-9_]+', 'of a model', e)}")
+        if s["failed"]:
+            raise SystemExit(1)
         return
     if args.cmd == "rules":
         from collections import Counter
