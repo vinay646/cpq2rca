@@ -62,7 +62,7 @@ TARGETS: dict[str, list[str]] = {
     "SBQQ__DiscountTier__c": ["PriceAdjustmentTier"],
     "SBQQ__ContractedPrice__c": ["ContractItemPrice"],
     "SBQQ__Cost__c": ["CostBookEntry"],
-    "Contract": ["Contract"],
+    "Contract": ["Contract", "Order"],
     "SBQQ__Quote__c": ["Quote"],
     "SBQQ__QuoteLine__c": ["QuoteLineItem"],
     "SBQQ__Subscription__c": ["Asset", "AssetStatePeriod"],
@@ -94,6 +94,10 @@ RECOMMENDED: dict[tuple[str, str], str] = {
     ("Asset", "Product2Id"): "Assets without a product cannot be amended or renewed.",
     ("Asset", "AccountId"): "Amend and renew work per account.",
     ("Asset", "HasLifecycleManagement"): "Must be true for RCA to manage the asset's lifecycle.",
+    ("Order", "ContractId"): "The only link from the contract to its subscriptions: Revenue Cloud assets have no "
+                             "contract field, they come from the order. Set it so contracts, orders and assets stay "
+                             "connected for renewals, amendments and reporting.",
+    ("Quote", "ContractId"): "Open amendment and renewal quotes point at the contract they change.",
 }
 
 # (CPQ object, RCA object) -> {RCA field: (source, how to fill)}. The source is a
@@ -185,11 +189,20 @@ FIELD_MAP: dict[tuple[str, str], dict[str, tuple[str | None, str]]] = {
         "AccountId": ("AccountId", ""), "Status": ("Status", "Load as Draft, activate after lines/assets exist."),
         "StartDate": ("StartDate", ""), "ContractTerm": ("ContractTerm", ""),
     },
+    ("Contract", "Order"): {
+        "ContractId": ("@", "The migration order of this contract points at the contract created from it. Same org: "
+                            "the CPQ contract itself. Separate org: create the contract in the target first."),
+        "AccountId": ("AccountId", ""),
+        "EffectiveDate": ("StartDate", "Earliest start of the contract's live subscriptions."),
+        "Status": (None, "Draft, then Activated: activation creates the assets and their state periods."),
+        "Pricebook2Id": (None, "The Revenue Cloud price book (resolved by the target check)."),
+    },
     ("SBQQ__Quote__c", "Quote"): {
         "Name": ("Name", ""), "OpportunityId": ("SBQQ__Opportunity2__c", ""),
         "QuoteAccountId": ("SBQQ__Account__c", ""), "Pricebook2Id": ("SBQQ__PriceBook__c", ""),
         "Status": ("SBQQ__Status__c", "Map CPQ status values to RCA quote statuses."),
         "ExpirationDate": ("SBQQ__ExpirationDate__c", ""), "StartDate": ("SBQQ__StartDate__c", ""),
+        "ContractId": ("SBQQ__MasterContract__c", "Amendment quotes: the contract being amended."),
     },
     ("SBQQ__QuoteLine__c", "QuoteLineItem"): {
         "QuoteId": ("SBQQ__Quote__c", ""), "Product2Id": ("SBQQ__Product__c", ""),
@@ -202,13 +215,18 @@ FIELD_MAP: dict[tuple[str, str], dict[str, tuple[str | None, str]]] = {
     ("SBQQ__Subscription__c", "Asset"): {
         "Name": ("SBQQ__ProductName__c", ""), "Product2Id": ("SBQQ__Product__c", ""),
         "AccountId": ("SBQQ__Account__c", ""), "Quantity": ("SBQQ__Quantity__c", ""),
-        "HasLifecycleManagement": (None, "True."),
+        "HasLifecycleManagement": (None, "True. Created by Revenue Cloud when the migration order is activated "
+                                         "(not inserted directly); the asset has no contract field."),
     },
     ("SBQQ__Subscription__c", "AssetStatePeriod"): {
-        "AssetId": ("@", "The asset created from the same subscription."), "StartDate": ("SBQQ__StartDate__c", ""),
+        "AssetId": ("@", "Created by Revenue Cloud with the asset when the order is activated; check after "
+                         "activation that each subscription has its period."),
+        "StartDate": ("SBQQ__StartDate__c", ""),
         "EndDate": ("SBQQ__EndDate__c", ""), "Quantity": ("SBQQ__Quantity__c", ""),
         "Amount": ("SBQQ__NetPrice__c", "Net price x quantity for the period."),
         "Mrr": (None, "Monthly recurring revenue: amount / months in the period."),
+        "PricingContractId": (None, "Only with contracted prices (ContractItemPrice): the pricing contract whose "
+                                    "prices apply. Not the subscription's contract."),
     },
 }
 
