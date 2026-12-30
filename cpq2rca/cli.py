@@ -118,7 +118,7 @@ def main(argv=None):
     p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
                                        "(plan / apply / rollback / inspect)")
     p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate",
-                                      "use-copy", "use-original", "settings", "check-revision", "probe-revision"])
+                                      "use-copy", "use-original", "settings", "check-revision", "probe-revision", "check-context"])
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
@@ -207,6 +207,19 @@ def main(argv=None):
                 print(f"  context node {node}: {len(attrs)} tags: {', '.join(attrs)[:1500]}")
             if r.get("context"):
                 print(f"  context keys: {r['context']['keys']}")
+            for e in r["errors"]:
+                print(f"  error: {e}")
+            return
+        if args.action == "check-context":
+            r = pricing_load.context_check(make_connector(args.target), Dataset(out), out)
+            print(f"Context check: {r.get('context')} for {r.get('procedure')}; {r.get('counts')}; "
+                  f"mappings {r.get('mappings')}; errors {len(r['errors'])}")
+            print(f"  ctx info: {r.get('context_info')} missing fields {r.get('missing_fields')}")
+            for x in r["fields"]:
+                print(f"  ctx field {x['cpq_field']} ({x['cpq_object'] or 'quote or line'}; {', '.join(x['use'])}; "
+                      f"{len(x['rules'])} rule(s)) -> tag {x['tag']} via {x['how']}; on context {x['on_context']} "
+                      f"node {x['node']} attr {x['attribute']} tags {x['tags_on_attribute']}; filled from "
+                      f"{x['filled_from']}; field in RCA {x['field_in_rca']}")
             for e in r["errors"]:
                 print(f"  error: {e}")
             return

@@ -1752,3 +1752,152 @@ def revision_probe(conn, run_dir: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "revision_probe.json").write_text(json.dumps(res, indent=1))
     return res
+
+
+# ------------------------------------------------------------------ context definition check (read-only)
+CTX_OBJECTS = {  # object -> fields wanted (those the org does not have are left out and reported)
+    "ContextMapping": ["Id", "Name", "DeveloperName", "ContextDefinitionVersionId", "IsDefault"],
+    "ContextNodeMapping": ["Id", "ContextMappingId", "ContextNodeId", "SObjectName", "Object", "MappedObject"],
+    "ContextAttributeMapping": ["Id", "ContextNodeMappingId", "ContextAttributeId", "ContextInputAttributeName"],
+    "ContextAttrHydrationDetail": ["Id", "ContextAttributeMappingId", "QueryAttribute", "ObjectName"],
+    "ContextNode": ["Id", "Name", "DeveloperName", "ContextDefinitionVersionId", "Title"],
+    "ContextAttribute": ["Id", "Name", "DeveloperName", "ContextNodeId", "DataType", "FieldType"],
+    "ContextTag": ["Id", "Name", "DeveloperName", "ContextAttributeId"],
+}
+OBJ_KIND = {"quote": "Quote", "sbqq__quote__c": "Quote", "quote line": "QuoteLineItem",
+            "sbqq__quoteline__c": "QuoteLineItem"}
+
+
+def _nm(r: dict) -> str:
+    return r.get("DeveloperName") or r.get("Name") or ""
+
+
+def rule_fields(ds, run_dir: Path) -> list[dict]:
+    """CPQ fields the price rules read or write: {field, object (Quote / QuoteLineItem / None), rules, use}."""
+    import re
+    seen: dict = {}
+
+    def add(field, obj, rule, use):
+        if not field:
+            return
+        base = field.split(".")[-1]
+        if "__r." in field and obj is None:
+            obj = "Quote" if field.lower().startswith("sbqq__quote__r.") else None
+        k = (base, obj)
+        e = seen.setdefault(k, {"field": base, "object": obj, "rules": set(), "use": set()})
+        e["rules"].add(rule)
+        e["use"].add(use)
+    for i, it in enumerate(translate(ds)["rules"], 1):
+        if it["status"] == "Not migrated":
+            continue
+        label = f"rule {i}"
+        for c in it["conds"]:
+            add(_field(c["field"]), OBJ_KIND.get((c.get("object") or "").lower(), None), label, "condition")
+        for a in it["actions"]:
+            add(_field(a["field"]), OBJ_KIND.get((a.get("object") or "").lower(), "QuoteLineItem"), label, "sets")
+            for tok in re.findall(r"[A-Za-z_][\w.]*__[cr]\w*|[A-Za-z_][\w.]*__c", re.sub(r"'[^']*'", "", a.get("formula")
+                                                                                         or "")):
+                add(tok, None, label, "formula")
+        for tf, _lf, _op in (it.get("lookup") or {}).get("cols", []):
+            add(_field(tf), None, label, "lookup input")
+    return [{**e, "rules": sorted(e["rules"]), "use": sorted(e["use"])} for e in seen.values()]
+
+
+def context_check(conn, ds, run_dir: Path) -> dict:
+    """Read-only: for each CPQ field the price rules use, the tag the tool picks and why, whether the pricing
+    context has it, which Quote / QuoteLineItem field fills it on a real quote, and whether the CPQ field exists
+    in the Revenue Cloud org."""
+    res = {"action": "context check", "at": _now(), "fields": [], "errors": [], "missing_fields": {}}
+    procs = procedures(conn)
+    proc = next((p for p in procs if p["ours"]), None) or next((p for p in procs if p["active_version"]), None)
+    if not proc:
+        res["errors"].append("no pricing procedure")
+        return res
+    try:
+        d = conn.rest("GET", f"{ES_PATH}/{proc['Id']}")
+        cref = (d.get("contextDefinitions") or [{}])[0]
+        cdef = conn.rest("GET", f"connect/context-definitions/{cref.get('id')}")
+    except RuntimeError as e:
+        res["errors"].append(f"read context: {e}"[:400])
+        return res
+    res["procedure"], res["context"] = proc["ApiName"], cref.get("name")
+    res["context_info"] = {k: cdef.get(k) for k in ("developerName", "baseReference", "contextDefinitionType",
+                                                     "isActive", "isExtended", "customizationType") if k in cdef}
+    nodes_attrs = _context_summary(cdef)["nodes"]
+    rows = {}
+    for obj, fields in CTX_OBJECTS.items():
+        try:
+            have = conn.describe_fields(obj)
+        except Exception as e:  # noqa: BLE001 - not queryable here
+            res["errors"].append(f"{obj}: {str(e)[:150]}")
+            rows[obj] = []
+            continue
+        res["missing_fields"][obj] = [f for f in fields if f not in have]
+        rows[obj] = conn.query_all(obj, [f for f in fields if f in have]) or []
+    vers = {r.get("ContextDefinitionVersionId") for r in rows["ContextNode"]}
+    # the version(s) of this definition: nodes whose names are this context's nodes
+    names = set(nodes_attrs)
+    our_nodes = {r["Id"]: r for r in rows["ContextNode"] if _nm(r) in names}
+    vers = {r.get("ContextDefinitionVersionId") for r in our_nodes.values()} - {None}
+    maps = [m for m in rows["ContextMapping"] if m.get("ContextDefinitionVersionId") in vers or not vers]
+    qmap = next((m for m in maps if _nm(m) == "QuoteEntitiesMapping"), None)
+    res["mappings"] = sorted({_nm(m) for m in maps})
+    attrs = {a["Id"]: a for a in rows["ContextAttribute"] if a.get("ContextNodeId") in our_nodes}
+    tags_by_attr = defaultdict(list)
+    for t in rows["ContextTag"]:
+        if t.get("ContextAttributeId") in attrs:
+            tags_by_attr[t["ContextAttributeId"]].append(_nm(t))
+    tag_attr = {tg: aid for aid, ts in tags_by_attr.items() for tg in ts}
+    nmaps = {m["Id"]: m for m in rows["ContextNodeMapping"] if qmap and m.get("ContextMappingId") == qmap["Id"]}
+    hyd = defaultdict(list)
+    for h in rows["ContextAttrHydrationDetail"]:
+        hyd[h.get("ContextAttributeMappingId")].append(h)
+    bound = {}  # attribute id -> "Object.Field"
+    for am in rows["ContextAttributeMapping"]:
+        nm_ = nmaps.get(am.get("ContextNodeMappingId"))
+        if not nm_:
+            continue
+        sobj = nm_.get("SObjectName") or nm_.get("Object") or nm_.get("MappedObject") or "?"
+        hs = hyd.get(am["Id"]) or []
+        bound[am.get("ContextAttributeId")] = ", ".join(
+            f"{h.get('ObjectName') or sobj}.{h.get('QueryAttribute')}" for h in hs) or f"{sobj} (no field)"
+    res["counts"] = {"nodes": len(our_nodes), "attributes": len(attrs), "tags": len(tag_attr),
+                     "quote_node_mappings": len(nmaps), "bound_attributes": len(bound),
+                     "versions": len(vers)}
+    tags = _tag_map(run_dir)
+    tag_file = set(json.loads((Path(run_dir) / "pricing" / "tag_map.json").read_text())) \
+        if (Path(run_dir) / "pricing" / "tag_map.json").exists() else set()
+    ctx_norm = _context_tags(nodes_attrs)
+    norm_tags = {_norm(t): t for t in tag_attr}
+    rca_fields = {}
+    for o in ("Quote", "QuoteLineItem"):
+        try:
+            rca_fields[o] = conn.describe_fields(o)
+        except Exception:  # noqa: BLE001
+            rca_fields[o] = set()
+    for f in rule_fields(ds, run_dir):
+        fld, how = f["field"], None
+        tag = tags.get(fld)
+        if tag:
+            how = "tag_map.json" if fld in tag_file else "built-in"
+        elif _norm(fld) in norm_tags:
+            tag, how = norm_tags[_norm(fld)], "name match (tag)"
+        elif _norm(fld) in ctx_norm:
+            tag, how = ctx_norm[_norm(fld)][0], "name match (attribute)"
+        aid = tag_attr.get(tag)
+        if not aid and tag:  # an attribute name, not a tag name
+            aid = next((i for i, a in attrs.items() if _nm(a) == tag), None)
+        a = attrs.get(aid) or {}
+        node = (our_nodes.get(a.get("ContextNodeId")) or {})
+        exists = [o for o in ("Quote", "QuoteLineItem") if fld in rca_fields[o] and (f["object"] in (None, o))]
+        res["fields"].append({
+            "cpq_field": fld, "cpq_object": f["object"], "use": f["use"], "rules": f["rules"],
+            "tag": tag, "how": how, "on_context": bool(aid), "node": _nm(node) or None,
+            "attribute": _nm(a) or None, "tags_on_attribute": tags_by_attr.get(aid, []),
+            "filled_from": bound.get(aid), "field_in_rca": exists,
+            "custom": fld.endswith("__c") and not fld.startswith("SBQQ__"),
+        })
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "context_check.json").write_text(json.dumps(res, indent=1, default=list))
+    return res
