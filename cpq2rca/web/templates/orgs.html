@@ -14,7 +14,7 @@ written to a run. Use sandboxes for rehearsals.</div>
 {% if s.job %}<p class="small {{ 'sev-High' if s.job.status == 'failed' else '' }}">{{ s.job.message }}</p>{% endif %}
 {% if s.conn %}{% set o = s.conn.org or {} %}
 <p class="small"><b>{{ o.name or 'Org' }}</b> {% if o.sandbox %}<span class="chip">sandbox</span>{% elif o.org_id %}<span class="chip warn">production</span>{% endif %}<br>
-{{ o.instance_url }}<br>User: {{ o.user or '-' }} &middot; via {{ {'sfdx': 'SFDX auth URL', 'sf': 'Salesforce CLI ' ~ (s.conn.alias or '')}[s.conn.method] }}</p>
+{{ o.instance_url }}<br>User: {{ o.user or '-' }} &middot; via {{ {'sfdx': 'SFDX auth URL', 'sf': 'Salesforce CLI ' ~ (s.conn.alias or '')}[s.conn.method] }}{% if s.conn.secret %} &middot; login kept in {{ where_secret(s.conn) }}{% endif %}</p>
 {% if s.conn.check %}<table class="small">{% for c in s.conn.check.checks %}<tr><td>{% if c.ok %}<span style="color:#1f8a4c">&#10003;</span>{% else %}<span class="sev-High">&#10007;</span>{% endif %}</td><td>{{ c.label }}</td><td class="muted">{{ c.note }}</td></tr>{% endfor %}</table>
 <p class="small muted">Checked {{ s.conn.check.at|nicedate }} (read-only)</p>{% endif %}
 <form method="post" action="{{ url_for('orgs_check', slot=s.key) }}" class="inline"><button>Check again</button></form>

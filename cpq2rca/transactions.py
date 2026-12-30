@@ -345,7 +345,7 @@ def readiness(ds) -> dict | None:
             flags["renews_soon"] += 1
 
         value, n_lines = 0.0, 0
-        for (rid, seg_key, seg_idx), grp in groups.items():
+        for (_rid, _seg_key, seg_idx), grp in groups.items():
             qty = sum(_n(s.get("SBQQ__Quantity__c")) for s in grp)
             val = sum(_n(s.get("SBQQ__NetPrice__c")) * _n(s.get("SBQQ__Quantity__c")) for s in grp)
             first = min(grp, key=lambda s: str(s.get("SBQQ__StartDate__c") or ""))

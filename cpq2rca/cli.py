@@ -58,10 +58,13 @@ def serve(runs: str, host: str, port: int) -> None:
     if tester_mode:
         print("Tester mode: users connect their own Salesforce org and see only their own runs.",
               file=sys.stderr)
-        if not os.environ.get("CPQ2RCA_ALLOWED_USERS"):
-            print("WARNING: CPQ2RCA_ALLOWED_USERS is not set, so ANY Salesforce user can connect and run "
-                  "analyses on this server. Set it to the testers' emails, @domains or org IDs.",
-                  file=sys.stderr)
+        allowed = os.environ.get("CPQ2RCA_ALLOWED_USERS", "").strip()
+        if not allowed:
+            print("WARNING: CPQ2RCA_ALLOWED_USERS is not set, so NOBODY can connect yet. Set it to the testers' "
+                  "emails, @domains or org IDs ('*' lets any Salesforce user connect).", file=sys.stderr)
+        elif "*" in [a.strip() for a in allowed.split(",")]:
+            print("WARNING: CPQ2RCA_ALLOWED_USERS is '*', so ANY Salesforce user can connect and run analyses on "
+                  "this server.", file=sys.stderr)
         if not os.environ.get("CPQ2RCA_SECRET_KEY"):
             print("WARNING: CPQ2RCA_SECRET_KEY is not set: testers must reconnect after every restart.",
                   file=sys.stderr)
@@ -119,6 +122,8 @@ def main(argv=None):
                                        "(plan / apply / rollback / inspect)")
     p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate",
                                       "use-copy", "use-original", "settings", "check-revision", "probe-revision", "check-context"])
+    p.add_argument("--force", action="store_true",
+                   help="activate / use-copy even though no passing price test followed the last pricing load")
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
@@ -278,6 +283,11 @@ def main(argv=None):
             for e in r["errors"]:
                 print(f"  error: {e}")
             return
+        if args.action in ("activate", "use-copy") and not args.force:
+            from .steps import pricing_stages
+            if not pricing_stages(out)["test_ok"]:
+                raise SystemExit(f"Pricing {args.action} refused: run 'pricing test' first (every line must match CPQ "
+                                 "after the last pricing apply), or pass --force if you have checked the prices yourself.")
         if args.action in ("use-copy", "use-original", "settings"):
             to = {"use-copy": "copy", "use-original": "base"}.get(args.action)
             r = pricing_load.revenue_settings(make_connector(args.target), out, to)

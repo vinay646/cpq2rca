@@ -6,8 +6,9 @@ Configuration (environment variables):
     SF_OAUTH_CLIENT_SECRET   consumer secret (only if the app requires a secret for the web server flow)
     SF_OAUTH_CALLBACK_URL    full callback URL registered on the app, e.g.
                              https://cpq.example.com/oauth/callback (default: derived from the request)
-    CPQ2RCA_ALLOWED_USERS    optional comma-separated allowlist: usernames/emails ("ana@acme.com"),
-                             email domains ("@acme.com") or org IDs ("00D...")
+    CPQ2RCA_ALLOWED_USERS    comma-separated allowlist: usernames/emails ("ana@acme.com"),
+                             email domains ("@acme.com") or org IDs ("00D..."). Unset or empty: nobody can
+                             connect (default-deny). "*" lets any Salesforce user connect (deliberate opt-in).
 
 Security notes:
   * Only Salesforce login hosts are accepted (login/test.salesforce.com and *.my.salesforce.com),
@@ -134,7 +135,7 @@ def exchange_code(cfg: OAuthConfig, host: str, code: str, redirect_uri: str, ver
 
 
 def is_allowed(cfg: OAuthConfig, conn: dict) -> bool:
-    if not cfg.allowed:
+    if "*" in cfg.allowed:
         return True
     names = {(conn.get("username") or "").lower(), (conn.get("email") or "").lower()} - {""}
     org = conn.get("org_id", "").lower()

@@ -7,8 +7,8 @@ from collections import Counter, defaultdict
 
 import networkx as nx
 
-from .catalog import BY_NAME, CATEGORY_ORDER, RCA_OBJECT, REQUIRED_PARENTS, SCHEMA_OBJECTS, TWIN_PAIRS
 from . import explain, rca_fields, transactions
+from .catalog import BY_NAME, CATEGORY_ORDER, RCA_OBJECT, REQUIRED_PARENTS, SCHEMA_OBJECTS, TWIN_PAIRS
 from .model import Dataset, field_label
 
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}

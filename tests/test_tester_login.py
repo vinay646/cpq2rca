@@ -14,7 +14,7 @@ from cpq2rca import cli
 from cpq2rca.web import app as webapp
 from cpq2rca.web import oauth
 
-CFG = oauth.OAuthConfig("CID", "SECRET", "https://cpq.example.com/oauth/callback", ())
+CFG = oauth.OAuthConfig("CID", "SECRET", "https://cpq.example.com/oauth/callback", ("*",))
 
 STARTED = []  # job functions handed to threading.Thread
 
@@ -334,4 +334,8 @@ def test_serve_allows_public_host_in_tester_mode(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("flask.Flask.run", lambda self, host, port: None)
     cli.serve(str(tmp_path), "0.0.0.0", 8080)
     err = capsys.readouterr().err
-    assert "ANY Salesforce user can connect" in err and "Tester mode" in err
+    assert "NOBODY can connect" in err and "Tester mode" in err
+    monkeypatch.setenv("CPQ2RCA_ALLOWED_USERS", "*")
+    cli.serve(str(tmp_path), "0.0.0.0", 8080)
+    assert "ANY Salesforce user can connect" in capsys.readouterr().err
+    assert not oauth.is_allowed(oauth.OAuthConfig("x", None, None, ()), {"username": "a@b.com"})  # default-deny

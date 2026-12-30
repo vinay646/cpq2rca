@@ -155,8 +155,11 @@ You can filter, search and change selected rows in bulk. Every change is kept wi
    objects present (target), and whether Revenue Settings can be switched from the app.
 3. **Start a rehearsal**: extracts the CPQ org and opens Migration steps with the Revenue Cloud org already chosen.
 
-Connections are saved in `~/.cpq2rca/connections.json` (readable by your user only; `CPQ2RCA_HOME` moves it), never
-in a run folder; **Forget** removes one. The page is not available to testers in tester mode.
+Connections are saved in `~/.cpq2rca/connections.json` (`CPQ2RCA_HOME` moves it), never in a run folder; **Forget**
+removes one. A pasted SFDX auth URL (a long-lived login) goes to the system keychain - Windows Credential Manager, macOS
+Keychain or the Linux Secret Service - and the file keeps only the org details. Where there is no keychain (a bare
+server) it stays in the file, readable by your user only. Logins saved by an earlier version move into the keychain the
+next time they are used. Browser logins are kept by the Salesforce CLI itself. The page is not available to testers in tester mode.
 
 ## Pricing in the web UI
 
@@ -224,7 +227,7 @@ cpq2rca serve --host 0.0.0.0 --port 8080                     # behind an HTTPS r
 | `SF_OAUTH_CLIENT_SECRET` | Only if the app requires a secret |
 | `SF_OAUTH_CALLBACK_URL` | Must match the app's callback URL exactly |
 | `CPQ2RCA_SECRET_KEY` | Signs session cookies. Without it, testers must reconnect after every restart |
-| `CPQ2RCA_ALLOWED_USERS` | Usernames or emails, `@domains` or org IDs allowed to connect. **If unset, any Salesforce user can connect** |
+| `CPQ2RCA_ALLOWED_USERS` | Usernames or emails, `@domains` or org IDs allowed to connect. **If unset, nobody can connect** (default-deny); `*` lets any Salesforce user connect |
 | `CPQ2RCA_WEB_PASSWORD` | Admin password for `/admin`; admins see every run and can use all sources |
 | `CPQ2RCA_TESTER_AI` | `true` to let testers use AI polish (uses your API key) |
 

@@ -24,7 +24,7 @@ WRAP = Alignment(wrap_text=True, vertical="top")
 def _sheet(wb, title, headers, rows, widths, p2_from=None):
     ws = wb.create_sheet(title)
     ws.append(headers)
-    for i, h in enumerate(headers, 1):
+    for i, _h in enumerate(headers, 1):
         c = ws.cell(row=1, column=i)
         c.fill = P2_FILL if p2_from and i >= p2_from else HDR_FILL
         c.font = HDR_FONT

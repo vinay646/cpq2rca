@@ -100,13 +100,13 @@ class Bundle:
             seen.add(name)
             self.rel[o["Id"]] = (name, self.type_of(child, products), o)
         self.by_code = defaultdict(list)
-        for oid, (r, t, o) in self.rel.items():
+        for _oid, (r, t, o) in self.rel.items():
             self.by_code[(products[o["SBQQ__OptionalSKU__c"]].get("ProductCode") or "").lower()].append((r, t, o))
         self.by_product = defaultdict(list)
-        for oid, (r, t, o) in self.rel.items():
+        for _oid, (r, t, o) in self.rel.items():
             self.by_product[o["SBQQ__OptionalSKU__c"]].append((r, t, o))
         self.by_name = defaultdict(list)  # product name, also "CODE Name" as CPQ's option name formula shows it
-        for oid, (r, t, o) in self.rel.items():
+        for _oid, (r, t, o) in self.rel.items():
             p = products[o["SBQQ__OptionalSKU__c"]]
             for k in {(p.get("Name") or "").lower(), f"{p.get('ProductCode') or ''} {p.get('Name') or ''}".strip().lower()}:
                 if k:
@@ -414,7 +414,7 @@ def _model_text(blocks: list) -> str:
         lines += ["", f"type {b.type} : LineItem {{"]
         for a in b.attrs.values():
             lines.append(f"    {cml_declaration(a)}  // product attribute {a['label']}")
-        for oid, (r, t, o) in b.rel.items():
+        for _oid, (r, t, _o) in b.rel.items():
             lines.append(f"    relation {r} : {t};")
         for it in items:
             if it["cml"]:
