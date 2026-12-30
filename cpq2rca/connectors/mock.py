@@ -195,8 +195,7 @@ class FolderConnector(Connector):
             new = f"0lDF{uuid.uuid4().hex[:11]}"
             tables.append({"Id": new, "DeveloperName": body["FullName"], "Status": "Draft",
                            "Metadata": {**md, "uploadStatus": None,
-                                        "decisionTableFileImportVersions": [{"versionNumber": 1,
-                                                                             "versionStatus": "Draft"}]}})
+                                        "status": "Draft", "decisionTableFileImportVersions": []}})
             save()
             return {"id": new, "success": True}
         rid = path.split("/")[3] if path.startswith("tooling") else path.split("/")[3 if "/definitions/" not in path else 4]
@@ -216,9 +215,11 @@ class FolderConnector(Connector):
             if "versionNumber=" not in path:
                 raise RuntimeError("rows without a version are never read")
             t["Metadata"]["uploadStatus"] = "Completed"
-        elif "/versions/" in path:
-            t["Status"] = t["Metadata"]["status"] = body["versionStatus"]
-            t["Metadata"]["decisionTableFileImportVersions"][0]["versionStatus"] = body["versionStatus"]
+        elif "/versions/" in path:  # API 62.0 (as live): tables are not versioned
+            raise RuntimeError('Salesforce API error 404: [{"errorCode":"NOT_FOUND"}]')
+        elif method == "PATCH":
+            t["Metadata"] = body["Metadata"]
+            t["Status"] = body["Metadata"]["status"]
         save()
         return {}
 
