@@ -126,10 +126,14 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
     # 3. Catalog
     pm = (tc or {}).get("product_match") or {}
     created = (cat_last or {}).get("created") or {}
+    loaded = created.get("Product2") or (cat_last or {}).get("products_loaded")  # a resumed load creates no product
     if not connected:
         st, summ, nxt = LOCKED, "Needs the Revenue Cloud org connected first (step 'Connect the Revenue Cloud org').", ""
-    elif cat_last and cat_last.get("action") == "apply" and created.get("Product2") and not cat_last.get("errors"):
-        summ = f"Loaded {cat_last['at'][:10]}: " + ", ".join(f"{v} {k}" for k, v in created.items()) + "."
+    elif cat_last and cat_last.get("action") == "apply" and loaded and not cat_last.get("errors"):
+        summ = f"Loaded {cat_last['at'][:10]}: " + (", ".join(f"{v} {k}" for k, v in created.items()) or
+                                                    f"{loaded} product(s) already there, nothing missing") + "."
+        if cat_last.get("resumed"):
+            summ += f" Completed {cat_last['resumed']} product(s) an earlier load left unfinished."
         st, extra, nxt = _verified(cat_ver, cat_last)
         summ += extra
         nxt = nxt or "Open a few products and bundles in Revenue Cloud. To test again: roll back, then create."
@@ -137,7 +141,8 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
         st = ATTENTION
         summ = (f"Last load {cat_last['at'][:10]}: created " + (", ".join(f"{v} {k}" for k, v in created.items())
                                                                  or "nothing") + f", {len(cat_last['errors'])} error(s).")
-        nxt = "Fix the errors (see the workflow log), roll back, and apply again."
+        nxt = ("Fix the errors shown, then click Create again: products already created are kept and only what is "
+               "missing is added (or roll back to start clean).")
     elif cat_last and cat_last.get("action") == "rollback":
         st = NEXT
         summ = f"Rolled back {cat_last['at'][:10]}: deleted " + (", ".join(
@@ -156,7 +161,7 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
                 "summary": summ, "next": nxt,
                 "links": ([("Catalog_Load_Plan.xlsx", "file:catalog/Catalog_Load_Plan.xlsx")] if cat_plan else [])
                 + ([("Verify_Catalog.xlsx", "file:catalog/Verify_Catalog.xlsx")] if cat_ver else [])})
-    catalog_done = bool(cat_last and cat_last.get("action") == "apply" and created.get("Product2")
+    catalog_done = bool(cat_last and cat_last.get("action") == "apply" and loaded
                         and not cat_last.get("errors"))  # loaded: later steps unlock; done also needs verify
 
     # 4. Product rules, 5. Pricing (not built yet)

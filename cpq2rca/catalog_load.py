@@ -21,6 +21,11 @@ those markers in the target org (it does not need the run folder's ledger), dele
 components, groups, price book entries and selling-model options first, then the products,
 then the selling models the ledger says were created here and nothing uses any more.
 Records the org already had (same product code) are never changed or deleted.
+
+Resume: if a load stops part-way (a timeout, a limit, a record rejected), running Create again does not
+duplicate anything. Products created earlier are kept and only their missing parts are added: selling-model
+option, price book entry, component groups and components, catalog category link. The catalog and its
+categories are reused. The plan shows these products as "Resume" with what will be added.
 """
 
 from __future__ import annotations
@@ -83,7 +88,38 @@ def read_target(conn) -> dict:
         "attr_defs": _q(conn, "AttributeDefinition", ["Id", "DeveloperName", "Code", "DataType"]),
     }
     t["fields"] = {o: _fields(conn, o) for o in STEPS}
+    t["existing"] = _existing_parts(conn, t["products"])
     return t
+
+
+def _existing_parts(conn, products: list[dict]) -> dict:
+    """What an earlier load already created under the products it made (ExternalId marker), so a load that
+    stopped part-way can be resumed: only the missing selling-model options, price book entries, component
+    groups, components and category links are created. Read only when such products exist."""
+    pid = {p["Id"] for p in products if (p.get("ExternalId") or "").startswith(MARK)}
+    out = {"psmo": set(), "pbe": set(), "groups": {}, "components": set(), "category_links": set(),
+           "catalog": None, "categories": {}}
+    cat = next((c for c in _q(conn, "ProductCatalog", ["Id", "Code"]) if c.get("Code") == f"{ACODE}CATALOG"), None)
+    if cat:
+        out["catalog"] = cat["Id"]
+        out["categories"] = {c["Code"]: c["Id"] for c in _q(conn, "ProductCategory", ["Id", "Code", "CatalogId"])
+                             if (c.get("Code") or "").startswith(ACODE)}
+    if not pid:
+        return out
+    out["psmo"] = {r["Product2Id"] for r in _q(conn, "ProductSellingModelOption", ["Id", "Product2Id"])
+                   if r.get("Product2Id") in pid}
+    out["pbe"] = {(r["Product2Id"], r.get("Pricebook2Id")) for r in _q(conn, "PricebookEntry",
+                  ["Id", "Product2Id", "Pricebook2Id"]) if r.get("Product2Id") in pid}
+    out["groups"] = {(g.get("ParentProductId"), g["Code"]): g["Id"] for g in _q(
+        conn, "ProductComponentGroup", ["Id", "Code", "ParentProductId"]) if (g.get("Code") or "").startswith(MARK)
+        and g.get("ParentProductId") in pid}
+    out["components"] = {(c.get("ParentProductId"), c.get("ChildProductId"), c.get("ProductComponentGroupId"))
+                         for c in _q(conn, "ProductRelatedComponent", ["Id", "ParentProductId", "ChildProductId",
+                                                                         "ProductComponentGroupId"])
+                         if c.get("ParentProductId") in pid}
+    out["category_links"] = {r.get("ProductId") for r in _q(conn, "ProductCategoryProduct", ["Id", "ProductId"])
+                             if r.get("ProductId") in pid}
+    return out
 
 
 def _psm_key(kind, term, unit) -> str:
@@ -220,22 +256,32 @@ def plan(ds, target: dict) -> dict:
             row.update(action="Create", detail="Bundle" if p["Id"] in bundles else "")
         rows.append(row)
     new = {p["Id"] for p in products if prod_ref.get(p["Id"], "").startswith("@")}
+    # products an earlier load created: their missing parts are added (resume after a load that stopped part-way)
+    have = target.get("existing") or {}
+    resume = {p["Id"] for p in products if p["Id"] in ours}
+    added: dict[str, list[str]] = defaultdict(list)
 
-    # 3 + 4. selling-model option and standard price book entry, for new products only
+    # 3 + 4. selling-model option and standard price book entry, for new products (and missing ones of earlier loads)
     prices = {e["Product2Id"]: e for e in ds.get("PricebookEntry")
               if std and e.get("Pricebook2Id") == std["Id"] and e.get("IsActive") is not False}
     for p in products:
-        if p["Id"] not in new:
+        if p["Id"] not in new and p["Id"] not in resume:
             continue
+        old = p["Id"] in resume
         m = product_selling_model(p)
         psm = psm_ref[_psm_key(m["selling_model_type"], m["pricing_term"], m["pricing_term_unit"])]
         src = f"Product {p.get('ProductCode') or p.get('Name')}"
-        recs["ProductSellingModelOption"].append({
-            "ref": f"@ProductSellingModelOption:{p['Id']}", "source": src,
-            "record": {"Product2Id": prod_ref[p["Id"]], "ProductSellingModelId": psm, "IsDefault": True}})
+        if not (old and prod_ref[p["Id"]] in have.get("psmo", set())):
+            recs["ProductSellingModelOption"].append({
+                "ref": f"@ProductSellingModelOption:{p['Id']}", "source": src,
+                "record": {"Product2Id": prod_ref[p["Id"]], "ProductSellingModelId": psm, "IsDefault": True}})
+            if old:
+                added[p["Id"]].append("selling model")
         e = prices.get(p["Id"])
-        if not tbook:
+        if not tbook or (old and (prod_ref[p["Id"]], tbook["Id"]) in have.get("pbe", set())):
             continue
+        if old:
+            added[p["Id"]].append("price")
         if not e:
             next(r for r in rows if r["name"] == p.get("Name"))["detail"] += " no CPQ standard price: price 0"
         rec = {"Product2Id": prod_ref[p["Id"]], "Pricebook2Id": tbook["Id"], "ProductSellingModelId": psm,
@@ -247,7 +293,7 @@ def plan(ds, target: dict) -> dict:
     # 5 + 6. bundle structure, for new bundles only
     rel = next((t for t in target["rel_types"] if t.get("MainProductRoleCat") == "Bundle"
                 and t.get("AssociatedProductRoleCat") in ("BundleComponent", None)), None)
-    if not rel and any(b in new for b in bundles):
+    if not rel and any(b in new or b in resume for b in bundles):
         notes.append("No Bundle / BundleComponent product relationship type in the target: bundle components "
                      "cannot be created")
     feat = {f["Id"]: f for f in features}
@@ -255,12 +301,17 @@ def plan(ds, target: dict) -> dict:
     for o in options:
         by_bundle[o.get("SBQQ__ConfiguredSKU__c")].append(o)
     for b, opts in by_bundle.items():
-        if b not in new or not rel:
+        if (b not in new and b not in resume) or not rel:
             continue
+        old = b in resume
         groups = {}
         for o in sorted(opts, key=lambda o: o.get("SBQQ__Number__c") or 0):
             fid = o.get("SBQQ__Feature__c") or f"{b}-default"
+            if fid not in groups and old and (prod_ref[b], f"{MARK}{fid}") in have.get("groups", {}):
+                groups[fid] = have["groups"][(prod_ref[b], f"{MARK}{fid}")]
             if fid not in groups:
+                if old:
+                    added[b].append("component group")
                 f = feat.get(fid, {})
                 g = {"Name": f.get("Name") or "Components", "ParentProductId": prod_ref[b], "Code": f"{MARK}{fid}",
                      "Sequence": int(f.get("SBQQ__Number__c") or len(groups) + 1)}
@@ -287,27 +338,52 @@ def plan(ds, target: dict) -> dict:
                 c["MinQuantity"] = float(o["SBQQ__MinQuantity__c"])
             if o.get("SBQQ__MaxQuantity__c") is not None:
                 c["MaxQuantity"] = float(o["SBQQ__MaxQuantity__c"])
+            if old and (prod_ref[b], prod_ref[child], groups[fid]) in have.get("components", set()):
+                continue
+            if old:
+                added[b].append("component")
             recs["ProductRelatedComponent"].append({"ref": f"@ProductRelatedComponent:{o['Id']}", "record": c,
                                                     "source": f"Option {o.get('Name')}"})
 
     # 6. catalog and categories: a product with no category link is hidden from product search, Quick Add and
     # Browse Catalogs [Salesforce Labs, product-catalog-modeling/discovery-and-clone.md, measured on 264].
     # One catalog for the migrated products, one category per CPQ product family.
+    # The catalog and categories of an earlier load are reused, never duplicated.
     new_products = [p for p in products if prod_ref.get(p["Id"], "").startswith("@")]
-    if new_products:
-        recs["ProductCatalog"].append({"ref": "@ProductCatalog:main", "source": "Catalog", "record": {
-            "Name": CATALOG_NAME, "Code": f"{ACODE}CATALOG",
-            "Description": "Products migrated from Salesforce CPQ by cpq2rca"}})
-        fams = sorted({p.get("Family") or "Other products" for p in new_products})
+    unlinked = [p for p in products if p["Id"] in resume and prod_ref[p["Id"]] not in have.get("category_links", set())]
+    to_link = new_products + unlinked
+    if to_link:
+        cat_ref = have.get("catalog")
+        if not cat_ref:
+            recs["ProductCatalog"].append({"ref": "@ProductCatalog:main", "source": "Catalog", "record": {
+                "Name": CATALOG_NAME, "Code": f"{ACODE}CATALOG",
+                "Description": "Products migrated from Salesforce CPQ by cpq2rca"}})
+            cat_ref = "@ProductCatalog:main"
+        cat_of = {}
+        fams = sorted({p.get("Family") or "Other products" for p in to_link})
+        start = len(have.get("categories") or {})
         for i, fam in enumerate(fams, 1):
+            code = f"{ACODE}CAT_{_ident(fam)}"[:80]
+            if code in (have.get("categories") or {}):
+                cat_of[fam] = have["categories"][code]
+                continue
             recs["ProductCategory"].append({"ref": f"@ProductCategory:{fam}", "source": f"Category {fam}", "record": {
-                "Name": fam[:80], "Code": f"{ACODE}CAT_{_ident(fam)}"[:80], "CatalogId": "@ProductCatalog:main",
-                "SortOrder": i, "IsNavigational": True}})
-        for p in new_products:
+                "Name": fam[:80], "Code": code, "CatalogId": cat_ref, "SortOrder": start + i, "IsNavigational": True}})
+            cat_of[fam] = f"@ProductCategory:{fam}"
+        for p in to_link:
+            if p["Id"] in resume:
+                added[p["Id"]].append("catalog category")
             recs["ProductCategoryProduct"].append({
                 "ref": f"@ProductCategoryProduct:{p['Id']}", "source": f"Product {p.get('ProductCode') or p.get('Name')}",
-                "record": {"ProductCategoryId": f"@ProductCategory:{p.get('Family') or 'Other products'}",
-                           "ProductId": f"@Product2:{p['Id']}", "IsPrimaryCategory": True}})
+                "record": {"ProductCategoryId": cat_of[p.get("Family") or "Other products"],
+                           "ProductId": prod_ref[p["Id"]], "IsPrimaryCategory": True}})
+    for p in products:
+        if added.get(p["Id"]):
+            row = next(r for r in rows if r["action"] == "Already loaded" and r["name"] == p.get("Name")
+                       and r["code"] == (p.get("ProductCode") or ""))
+            parts = sorted(set(added[p["Id"]]))
+            row.update(action="Resume", detail="Created by an earlier load that stopped part-way: adds the missing "
+                                               + ", ".join(parts))
 
     # drop fields the target org does not have
     for step, items in recs.items():
@@ -385,7 +461,7 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
                         msg = "; ".join(f"{e.get('statusCode', '')}: {e.get('message', '')}"
                                         for e in r.get("errors") or [])
                         ledger["errors"].append({"object": parent, "source": f"activate {c}", "error": msg})
-        if step == "Product2" and not any(c["object"] == "Product2" for c in ledger["created"]):
+        if step == "Product2" and not any(c["object"] == "Product2" for c in ledger["created"]) and items:
             stopped = "No product could be created: stopped"
             break
     if any(c["object"] == "PricebookEntry" for c in ledger["created"]) and hasattr(conn, "invoke_action"):
@@ -407,6 +483,9 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
         by[c["object"]] += 1
     result = {"action": "apply", "at": ledger["started_at"], "target": target_label, "plan": _plan_summary(p),
               "created": dict(by), "errors": ledger["errors"], "stopped": stopped,
+              "resumed": sum(1 for r in p["products"] if r["action"] == "Resume"),
+              "products_loaded": by.get("Product2", 0) + sum(1 for r in p["products"]
+                                                             if r["action"] in ("Already loaded", "Resume")),
               "refreshed": ledger.get("refreshed", [])}
     (out / "last_result.json").write_text(json.dumps(result, indent=1))
     return result

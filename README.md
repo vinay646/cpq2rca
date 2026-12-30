@@ -97,6 +97,14 @@ come in two phases:
 
 Every review page ends with a bar showing the review order and a **Next** button.
 
+## If a load stops part-way
+
+A catalog load that stops half-way (a timeout, an API limit, a rejected record) never needs a rollback just to
+continue. Fix the cause and click **Create in Revenue Cloud** again: products created earlier are kept, and only
+their missing parts are added (selling-model option, price book entry, component groups and components, catalog
+category link). The catalog and categories are reused, so nothing is duplicated. The plan lists these products as
+**Resume**, with what will be added. Then click **Verify against CPQ**.
+
 ## Verify against CPQ
 
 After **Create in Revenue Cloud**, click **Verify against CPQ (read-only)** on the step, or run
