@@ -1833,6 +1833,10 @@ def context_check(conn, ds, run_dir: Path) -> dict:
             rows[obj] = []
             continue
         res["missing_fields"][obj] = [f for f in fields if f not in have]
+        res.setdefault("available", {})[obj] = sorted(
+            f for f in have if f not in ("Id", "IsDeleted", "CreatedDate", "CreatedById", "LastModifiedDate",
+                                         "LastModifiedById", "SystemModstamp", "LastViewedDate",
+                                         "LastReferencedDate"))
         rows[obj] = conn.query_all(obj, [f for f in fields if f in have]) or []
     vers = {r.get("ContextDefinitionVersionId") for r in rows["ContextNode"]}
     # the version(s) of this definition: nodes whose names are this context's nodes
