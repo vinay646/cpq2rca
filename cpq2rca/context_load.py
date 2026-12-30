@@ -75,10 +75,15 @@ def plan(ds, run_dir: Path) -> list[dict]:
     for cpq_obj, level in CPQ_LEVEL.items():
         for f in schema.get(cpq_obj) or []:
             where.setdefault(f["name"], {})[level] = f
+    from .mapping import skipped_fields
     out = {}
+    no = skipped_fields(run_dir)
     for f in rule_fields(ds, run_dir):
         name = f["field"]
         if not name.endswith("__c") or name.startswith("SBQQ__") or name in out:
+            continue
+        if name in no:
+            out[name] = {"field": name, "level": None, "rules": f["rules"], "reason": "mapping: Do not migrate"}
             continue
         if set(f["use"]) <= {"sets"}:  # only what the rules read: a custom target is not built as a step anyway
             continue

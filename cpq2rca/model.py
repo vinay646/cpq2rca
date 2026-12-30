@@ -11,8 +11,14 @@ from .catalog import BY_NAME
 
 
 class Dataset:
-    def __init__(self, run_dir: str | Path):
+    def __init__(self, run_dir: str | Path, use_mapping: bool = False):
+        """use_mapping: leave out the records the reviewed mapping marks "Do not migrate" (for the loads)."""
         self.run_dir = Path(run_dir)
+        skip: set[str] = set()
+        self.mapping_skipped: list[str] = []
+        if use_mapping:
+            from .mapping import LOADED, skipped_ids
+            skip = skipped_ids(self.run_dir)
         ext = self.run_dir / "extract"
         self.manifest = json.loads((ext / "manifest.json").read_text())
         # Optional inventories (absent in runs made by older tool versions).
@@ -26,6 +32,9 @@ class Dataset:
                 self.records[obj] = []
                 continue
             recs = json.loads((ext / f"{obj}.json").read_text())
+            if skip and obj in LOADED:
+                self.mapping_skipped += [r["Id"] for r in recs if r["Id"] in skip]
+                recs = [r for r in recs if r["Id"] not in skip]
             self.records[obj] = recs
             for r in recs:
                 self.by_id[r["Id"]] = r

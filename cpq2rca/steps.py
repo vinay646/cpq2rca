@@ -69,6 +69,20 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
                            f"{s.get('complexity_rating', '-')}, about {s.get('effort_days', '-')} days of effort.",
                 "next": "", "links": [("Dashboard", "dashboard"), ("Findings", "findings")]})
 
+    # Mapping review (does not lock later steps: rehearsals can run while the mapping is reviewed)
+    from . import mapping as mp
+    ms = mp.rows(run_dir, analysis)["summary"]
+    if ms["total"] and ms["approved"] == ms["total"]:
+        mst, msum, mnext = DONE, f"All {ms['total']} items and fields approved ({ms['skipped']} not migrated).", ""
+    else:
+        mst = NEXT
+        msum = (f"{ms['approved']} of {ms['total']} approved, {ms['in_review']} in review, {ms['skipped']} marked "
+                f"Do not migrate, {ms['later']} to decide later.")
+        mnext = ("Review each item's Revenue Cloud target and decision on the Mapping page (or send the Excel to the "
+                 "client and import it back). The loads skip anything marked Do not migrate.")
+    out.append({"key": "mapping", "title": "Review the migration mapping", "status": mst, "summary": msum,
+                "next": mnext, "links": [("Mapping", "mapping_page")]})
+
     # 2. Connect Revenue Cloud
     if tc:
         lk = tc["lookups"]
