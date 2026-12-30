@@ -883,7 +883,7 @@ def apply_procedure(conn, ds, run_dir: Path, target_label: str = "") -> dict:
                         variables += var
             res["added" if st else "skipped"].append(
                 {"rule": it["rule"], "step": st[0]["name"] if st else "", "reason": why,
-                 "formula": f"decision table {spec['api']}" if st else ""})
+                 "formula": f"decision table {spec['api']} ({spec['mode']})" if st else ""})
             steps += st
             continue
         st, why = build_rule_steps(it, n, tags)
@@ -1102,8 +1102,9 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                 if not ok:
                     continue
                 scenarios.append({"header": hdr, "lines": [ln], "meta": [
-                    {"rule": n, "term": 12, "case": f"table row {picked + 1}", "list": ln["UnitPrice"],
-                     "expected_discount": row[spec["result"]]}]})
+                    {"rule": n, "term": 12, "case": f"table row {picked + 1} ({spec['mode']})", "list": ln["UnitPrice"],
+                     "expected_discount": row[spec["result"]] if spec["mode"] == "discount" else None,
+                     "expected_price": row[spec["result"]] if spec["mode"] == "override" else None}]})
                 picked += 1
                 if picked == 3:
                     break
@@ -1187,7 +1188,12 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                 x = mt["expected_discount"]
                 verdict = "no result"
                 # the original procedure prices the line without the rule: the copy should be that less the discount
-                if c is not None and b and x is not None:
+                xp = mt.get("expected_price")
+                if c is not None and b and xp is not None and lp:
+                    # override: the copy prices the line at the row's value (term multipliers apply to both)
+                    verdict = "match (row price used)" if abs(c - b * xp / lp) <= max(0.01, abs(b) * 1e-6) \
+                        else "mismatch"
+                elif c is not None and b and x is not None:
                     if abs(c - b * (1 - x / 100)) <= max(0.01, abs(b) * 1e-6):
                         verdict = "match (discount read as percent)"
                     elif abs(c - b * (1 - x)) <= max(0.01, abs(b) * 1e-6):
@@ -1248,8 +1254,13 @@ def build_lookup_table(it: dict, n: int, tags: dict, ctx: dict, ds, products: di
     lk = it.get("lookup")
     if not lk:
         return None, "not a lookup rule"
-    if lk["target"] not in tags or tags[lk["target"]] not in ("ItemDiscountPercentage", "ItemDiscountAmount"):
-        return None, f"lookup sets {lk['target']}: only the line discount is built as a decision table so far"
+    target = _field(lk["target"])
+    if tags.get(target) in ("ItemDiscountPercentage", "ItemDiscountAmount"):
+        mode = "discount"  # the row's value goes to the line discount; the price is not changed here
+    elif target in ("SBQQ__ListPrice__c", "SBQQ__SpecialPrice__c", "SBQQ__CustomerPrice__c", "SBQQ__NetPrice__c"):
+        mode = "override"  # the row's value becomes the line's unit price; later discounts apply on top
+    else:
+        return None, f"lookup sets {lk['target']}: only a line discount or a line price is built as a table so far"
     f = Path(ds.run_dir) / "extract" / f"lookup__{lk['object']}.json"
     data = json.loads(f.read_text()) if f.exists() else []
     if not data:
@@ -1317,12 +1328,15 @@ def build_lookup_table(it: dict, n: int, tags: dict, ctx: dict, ds, products: di
             for row in rows:
                 row[c["name"]] = _num(row[c["name"]])
     api = f"{DT_PREFIX}{n}"
-    spec = {"api": api, "label": f"CPQ2RCA lookup {n}", "inputs": cols, "result": out_col,
-            "result_tag": tags[lk["target"]], "rows": rows, "skipped_rows": skipped, "banded": bool(bands),
+    spec = {"api": api, "label": f"CPQ2RCA lookup {n}", "inputs": cols, "result": out_col, "mode": mode,
+            "result_tag": tags.get(target), "rows": rows, "skipped_rows": skipped, "banded": bool(bands),
             "matched": matched,
             "columns": [c["name"] for c in cols] + ["AdjustmentType", "AdjustmentValue", out_col]}
-    for row in rows:  # zero adjustment: the step only writes the row's discount to the line (like CPQ)
-        row["AdjustmentType"], row["AdjustmentValue"] = "Percentage", 0
+    for row in rows:
+        if mode == "discount":  # zero adjustment: the step only writes the row's discount to the line (like CPQ)
+            row["AdjustmentType"], row["AdjustmentValue"] = "Percentage", 0
+        else:
+            row["AdjustmentType"], row["AdjustmentValue"] = "Override", row[out_col]
     return spec, ""
 
 
@@ -1430,8 +1444,10 @@ def lookup_steps(spec: dict, it: dict, n: int, tags: dict, dt_id: str) -> tuple[
           {"input": True, "name": "IsRealTime", "output": False, "type": "Literal", "value": "false"},
           {"input": True, "name": "sectionCount", "output": False, "type": "Literal", "value": "0"},
           {"input": True, "name": "selectedFunction", "output": False, "type": "Literal", "value": "Get"},
-          {"input": False, "name": spec["result"], "output": True, "type": "Parameter", "value": spec["result_tag"]},
           {"input": False, "name": "NetUnitPrice", "output": True, "type": "Parameter", "value": "NetUnitPrice"}]
+    if spec.get("mode", "discount") == "discount":
+        p.insert(-1, {"input": False, "name": spec["result"], "output": True, "type": "Parameter",
+                      "value": spec["result_tag"]})
     seq = len(base)
     step = {**{k: v for k, v in base[-1].items() if k in ("failedMessageTokenMappings", "hasNestedExplainability",
                                                            "noResultMessageTokenMappings", "passedMessageTokenMappings",

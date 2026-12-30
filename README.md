@@ -325,7 +325,9 @@ cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
   ids converted to the loaded Revenue Cloud products, rows for products not loaded are skipped), uploaded into
   version 1, activated and registered on the active pricing recipe as a Price Adjustment Matrix table. The copy gets
   a list group with the rule's conditions and a Price Adjustment Matrix step that writes the row's value to the
-  line discount (zero price adjustment, like CPQ setting the field). Minimum-only tiers ("employees >= Min") match
+  line discount (zero price adjustment, like CPQ setting the field). A rule that sets the list (or special) unit price
+  becomes Override rows: the line is priced at the row's value and later discounts apply on top; the line's List
+  Price field still shows the price book value. Minimum-only tiers ("employees >= Min") match
   every lower tier, so each row also gets the next tier as an upper bound: the highest tier reached wins. Tested
   fields with no tag mapping are matched to a pricing-context tag of the same name (`Employee_Count__c` ->
   `EmployeeCount`) and reported. Rollback removes the tables, their recipe mappings and the uploaded files.
