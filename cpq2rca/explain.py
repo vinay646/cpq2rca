@@ -960,7 +960,87 @@ def explain_automation(ds: Dataset) -> list[dict]:
         if moved:
             it["notes"].append(f"Records move to {target} in RCA, so this flow stops running and must be rebuilt.")
         items.append(_finish(it, 8 if (moved or pb) else 4, floor="Redesign" if (moved or pb) else "Adapt"))
+
+    for ap in auto.get("approval_processes", []):
+        items.append(_approval_item(ds, ap))
     return items
+
+
+APPROVAL_OPS = {"equals": "is", "notEqual": "is not", "lessThan": "is less than", "greaterThan": "is greater than",
+                "lessOrEqual": "is at most", "greaterOrEqual": "is at least", "contains": "contains",
+                "notContain": "does not contain", "startsWith": "starts with", "includes": "includes",
+                "excludes": "excludes", "within": "is within"}
+APPROVER_TYPES = {"userHierarchyField": "the submitter's manager", "queue": "queue", "user": "user",
+                  "relatedUserField": "the user in field", "adhoc": "an approver chosen by the submitter"}
+
+
+def approval_criteria_text(c: dict | None) -> list[str]:
+    from .model import field_label
+    c = c or {}
+    out = [f"{field_label((i.get('field') or '').split('.')[-1])} {APPROVAL_OPS.get(i.get('operation'), i.get('operation'))}"
+           f" {i.get('value') or 'blank'}" for i in c.get("items") or []]
+    if c.get("formula"):
+        out.append(f"formula: {c['formula']}")
+    return out
+
+
+def approver_text(a: dict) -> str:
+    t = a.get("type")
+    label = APPROVER_TYPES.get(t, t or "approver")
+    return label if t in ("userHierarchyField", "adhoc") or not a.get("name") else f"{label} {a['name']}"
+
+
+def _approval_item(ds: Dataset, ap: dict) -> dict:
+    obj = ap["object"]
+    moved = obj in RCA_OBJECT or obj.startswith(("SBQQ__", "sbaa__"))
+    target_obj = RCA_OBJECT.get(obj, obj)
+    it = _item(ds, {"Id": ap["id"], "Name": ap["name"]}, obj, "Approval Process", "Documents & Approvals",
+               active=ap.get("active", True) is not False,
+               rca_target=f"Flow approval process on {target_obj} (Revenue Cloud approvals)")
+    it["source"] = {"object": obj, "id": ap["id"], "children": [], "automation": True}
+    steps = ap.get("steps") or []
+    entry = approval_criteria_text(ap.get("entry_criteria"))
+    it["summary"] = (f"Standard Salesforce approval process on {_obj_label(obj)} with {len(steps)} step(s)"
+                     + (f": {ap['description']}" if ap.get("description") else "."))
+    it["when"] = ("When a user submits " + _a(_obj_label(obj)) + " for approval"
+                  + (" and " + _join(entry) if entry else "") + ".")
+    it["conditions"] = entry
+    it["logic"] = (ap.get("entry_criteria") or {}).get("boolean_filter") or ""
+    for n, s in enumerate(steps, 1):
+        crit = approval_criteria_text(s.get("criteria"))
+        who = _join([approver_text(a) for a in s.get("approvers") or []]) or "approver not read"
+        line = f"Step {n} {s.get('label') or s.get('name')}: {who}"
+        if s.get("when_multiple") == "Unanimous":
+            line += " (all must approve)"
+        if crit:
+            line += " when " + _join(crit)
+            if s.get("if_criteria_not_met"):
+                line += f", otherwise {'approve' if s['if_criteria_not_met'] == 'ApproveRecord' else 'reject' if s['if_criteria_not_met'] == 'RejectRecord' else 'go to the next step'}"
+        it["actions"].append(line)
+    for key, label in (("initial_submission_actions", "On submit"), ("final_approval_actions", "On approval"),
+                       ("final_rejection_actions", "On rejection"), ("recall_actions", "On recall")):
+        acts = ap.get(key) or []
+        if acts:
+            it["details"].append(f"{label}: " + ", ".join(f"{a.get('type')} {a.get('name')}" for a in acts))
+    if ap.get("record_lock"):
+        it["details"].append(f"Record lock while pending: {ap['record_lock']}")
+    it["details"].append(f"API name: {ap.get('api_name')}")
+    for c in [ap.get("entry_criteria") or {}] + [s.get("criteria") or {} for s in steps]:
+        it["fields"] += [(i.get("field") or "").split(".")[-1] for i in c.get("items") or []]
+    it["example"] = (f"Example: a rep submits {_a(_obj_label(obj))}" + (f" where {entry[0]}" if entry else "")
+                     + f"; it goes to {approver_text((steps[0].get('approvers') or [{}])[0]) if steps and steps[0].get('approvers') else 'the first approver'}"
+                     + (" and then on through the next steps." if len(steps) > 1 else "."))
+    if not ap.get("metadata"):
+        it["notes"].append("Criteria and approvers could not be read (Metadata API): the user needs View Setup and "
+                           "Configuration and the Modify Metadata or Customize Application permission to read them.")
+    if moved:
+        it["notes"].append(f"Quotes move to {target_obj} in Revenue Cloud, so this approval process stops applying: "
+                           "rebuild it as a flow approval process on the new object (field names change).")
+    if any(a.get("type") == "FieldUpdate" for k in ("initial_submission_actions", "final_approval_actions",
+                                                   "final_rejection_actions", "recall_actions")
+           for a in ap.get(k) or []):
+        it["notes"].append("Field updates in the actions point at the old object's fields: rebuild them in the flow.")
+    return _finish(it, 4 + 2 * len(steps), floor="Redesign" if moved else "Adapt")
 
 
 # ------------------------------------------------------------------- entry

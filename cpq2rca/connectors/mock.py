@@ -328,7 +328,7 @@ class FolderConnector(Connector):
             return None
         data = json.loads(p.read_text())
         wanted = set(objects)
-        for key in ("apex_triggers", "validation_rules", "flows"):
+        for key in ("apex_triggers", "validation_rules", "flows", "approval_processes"):
             data[key] = [r for r in data.get(key, []) if r.get("object") in wanted]
         data.setdefault("errors", [])
         return data

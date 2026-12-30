@@ -76,5 +76,121 @@
       "description": null
     }
   ],
+  "approval_processes": [
+    {
+      "id": "04a5g00000000001AAA",
+      "name": "Quote Discount Approval",
+      "api_name": "Quote_Discount_Approval",
+      "object": "SBQQ__Quote__c",
+      "active": true,
+      "record_lock": "Total",
+      "metadata": true,
+      "description": "Discounts above 15% need the sales manager; above 30% finance as well.",
+      "label": "Quote Discount Approval",
+      "entry_criteria": {
+        "items": [
+          {
+            "field": "SBQQ__Quote__c.SBQQ__AverageCustomerDiscount__c",
+            "operation": "greaterThan",
+            "value": "15"
+          }
+        ],
+        "formula": null,
+        "boolean_filter": null
+      },
+      "steps": [
+        {
+          "name": "Sales_Manager",
+          "label": "Sales manager",
+          "criteria": {},
+          "approvers": [
+            {
+              "type": "userHierarchyField",
+              "name": null
+            }
+          ],
+          "when_multiple": null,
+          "if_criteria_not_met": null,
+          "reject_behavior": "RejectRequest",
+          "allow_delegate": true
+        },
+        {
+          "name": "Finance",
+          "label": "Finance",
+          "criteria": {
+            "items": [
+              {
+                "field": "SBQQ__Quote__c.SBQQ__AverageCustomerDiscount__c",
+                "operation": "greaterThan",
+                "value": "30"
+              }
+            ],
+            "formula": null,
+            "boolean_filter": null
+          },
+          "approvers": [
+            {
+              "type": "queue",
+              "name": "Finance_Approvers"
+            }
+          ],
+          "when_multiple": "FirstResponse",
+          "if_criteria_not_met": "ApproveRecord",
+          "reject_behavior": "BackToPrevious",
+          "allow_delegate": false
+        }
+      ],
+      "initial_submission_actions": [
+        {
+          "type": "FieldUpdate",
+          "name": "Set_Status_In_Review"
+        }
+      ],
+      "final_approval_actions": [
+        {
+          "type": "FieldUpdate",
+          "name": "Set_Status_Approved"
+        },
+        {
+          "type": "Alert",
+          "name": "Notify_Owner_Approved"
+        }
+      ],
+      "final_rejection_actions": [
+        {
+          "type": "FieldUpdate",
+          "name": "Set_Status_Rejected"
+        }
+      ],
+      "recall_actions": [],
+      "allowed_submitters": [
+        {
+          "type": "owner",
+          "submitter": null
+        }
+      ],
+      "record_editability": "AdminOnly",
+      "next_automated_approver": {
+        "user_field": "Manager",
+        "use_owner_field": false
+      }
+    },
+    {
+      "id": "04a5g00000000002AAA",
+      "name": "Large Deal Review",
+      "api_name": "Large_Deal_Review",
+      "object": "Opportunity",
+      "active": false,
+      "record_lock": "Total",
+      "metadata": false,
+      "description": null,
+      "steps": [
+        {
+          "name": "VP_Sales",
+          "label": "VP Sales"
+        }
+      ]
+    }
+  ],
   "errors": []
 }

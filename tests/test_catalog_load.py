@@ -131,7 +131,8 @@ def test_migration_steps_page(run_dir, tmp_path):
     shutil.rmtree(runs / "demo" / "catalog", ignore_errors=True)  # left by another test
     r = analyse(runs / "demo")
     st = {x["key"]: x["status"] for x in steps.steps(runs / "demo", r)}
-    assert st["assess"] == steps.DONE and st["connect"] == steps.NEXT and st["catalog"] == steps.LOCKED
+    assert st["assess"] == steps.NEXT and st["connect"] == steps.NEXT and st["catalog"] == steps.LOCKED
+    assert next(x for x in steps.steps(runs / "demo", r) if x.get("focus"))["key"] == "assess"  # review comes first
     t = rca_org(tmp_path)
     main(["resolve", "--out", str(runs / "demo"), "--target", f"folder:{t}"])
     main(["catalog", "plan", "--out", str(runs / "demo"), "--target", f"folder:{t}"])
@@ -142,7 +143,12 @@ def test_migration_steps_page(run_dir, tmp_path):
     assert st["catalog"] == steps.DONE and st["rules"] == steps.NEXT and st["pricing"] == steps.NEXT
     c = webapp.create_app(runs).test_client()
     page = c.get("/run/demo/steps").get_data(as_text=True)
-    assert "Migration steps" in page and "Products, selling models" in page and "3 of 8 done" in page
+    assert "DO THIS NEXT" in page and "Step 1: Review the CPQ assessment" in page and "2 of 10 done" in page
+    c.post("/run/demo/review/assess", headers={"Origin": "http://localhost"})
+    page = c.get("/run/demo/steps").get_data(as_text=True)
+    assert "Migration steps" in page and "Products, selling models" in page and "3 of 10 done" in page
+    assert "Step 2: Review the migration mapping" in page
+    assert "Next: Findings" in c.get("/run/demo").get_data(as_text=True)
     assert c.get("/run/demo/download/catalog/Catalog_Load_Plan.xlsx").status_code == 200
 
 

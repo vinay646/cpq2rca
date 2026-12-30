@@ -59,6 +59,39 @@ The user needs read access to the SBQQ (and optional sbaa) objects. Only describ
 **View Setup and Configuration**; without it that part is reported as incomplete and the rest of the run continues.
 Fields that do not exist in the org's CPQ package version are skipped and logged in the manifest.
 
+## Guided order in the app
+
+Opening a run takes you to **Migration steps**. Its **Do this next** box names the one step to work on now. The steps
+come in two phases:
+
+- **Phase 1: Configuration migration**
+  1. Review the CPQ assessment (Dashboard, Findings, Configuration, Fields, in that order), then mark it reviewed
+  2. Review the migration mapping
+  3. Connect the Revenue Cloud org
+  4. Products and bundles
+  5. Product rules
+  6. Pricing
+  7. Approvals and quote documents (mark reviewed)
+- **Phase 2: Data migration** (starts when phase 1 is done)
+  1. Accounts and opportunities
+  2. Contracts, subscriptions, assets, orders and open quotes
+  3. Reconcile
+
+Every review page ends with a bar showing the review order and a **Next** button.
+
+## Approvals and quote documents
+
+- **Approval check.** The extraction lists standard Salesforce approval processes on the CPQ and quote objects
+  (`ProcessDefinition`). It reads their entry criteria, steps, approvers and actions through the Metadata API (read
+  only; needs View Setup and Configuration plus Modify Metadata or Customize Application). Advanced Approvals
+  (`sbaa`) rules are covered too. Each one is explained in plain English, with its Revenue Cloud rebuild: a flow
+  approval process on the Quote object.
+- **Quote document template.** `documents/Quote_Document_Template.docx` (company logo in the header) is built from
+  the CPQ quote template's sections and the active quote terms in print order. Conditional terms are wrapped in
+  `{{#Show_Term_N}}` sections, and CPQ merge fields are converted to tokens. `documents/template_plan.json` and the
+  Approvals & docs page list every token with the Revenue Cloud field it comes from, to set up the document's data
+  mapper. Upload the file in the Document Template Designer and check it there.
+
 ## Migration mapping in the app
 
 Each run has a **Mapping** page (also step 2 on Migration steps). Every CPQ configuration item and custom field is

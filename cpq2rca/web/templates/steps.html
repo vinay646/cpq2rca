@@ -2,6 +2,13 @@
 <h1>Migration steps</h1>
 <div class="sub">Work through the steps in order. A step unlocks when the step it depends on is done. {{ done }} of {{ steps|length }} done.</div>
 <div class="progress"><div style="width: {{ (100 * done / steps|length)|round|int }}%"></div></div>
+{% set f = steps|selectattr('focus')|first %}
+{% if f %}<div class="card donext"><div class="small muted">DO THIS NEXT</div>
+<div class="t">Step {{ f.n }}: {{ f.title }}</div>
+{% if f.next %}<p class="small">{{ f.next }}</p>{% endif %}
+<p>{% for label, tgt in f.links if not tgt.startswith('file:') %}<a class="btn" href="{{ url_for(tgt, name=name) }}">{{ label }}</a> {% endfor %}
+<a href="#step-{{ f.key }}" class="small">Go to the step below</a></p></div>
+{% else %}<div class="card donext"><div class="t">All available steps are done.</div></div>{% endif %}
 
 <div class="card"><b>Revenue Cloud org:</b> {{ target.label if target else 'not chosen yet' }}
 <form method="post" action="{{ url_for('set_target', name=name) }}" class="inline">
@@ -18,13 +25,22 @@ Rollback deletes only what this tool created.</p></div>
 {% if action.error %} <span class="sev-High">{{ action.error }}</span>{% endif %}
 {% if action.status == 'running' %}<meta http-equiv="refresh" content="2">{% endif %}
 {% if action.log %}<pre>{{ action.log | join('\n') }}</pre>{% endif %}</div>{% endif %}
+{% set p1 = steps|selectattr('phase', 'equalto', 1)|list %}
+<h2 class="phase">Phase 1: Configuration migration <span class="small muted">{{ p1|selectattr('status', 'equalto', 'Done')|list|length }} of {{ p1|length }} done</span></h2>
+<p class="small muted">Products, bundles, product rules, pricing, approvals and documents. Finish and sign off this phase first.</p>
 <ol class="steps">
-{% for st in steps %}{% set cls = {'Done': 'done', 'Next': 'next', 'Needs attention': 'warn', 'Locked': 'locked', 'To do': 'next', 'Coming next in the tool': 'locked'}[st.status] %}
-<li class="step {{ cls }}"><div class="num">{% if st.status == 'Done' %}&#10003;{% else %}{{ st.n }}{% endif %}</div>
+{% for st in steps %}{% if st.phase == 2 and loop.previtem is defined and loop.previtem.phase == 1 %}</ol>
+<h2 class="phase">Phase 2: Data migration <span class="small muted">accounts, opportunities, contracts, assets, orders, open quotes</span></h2>
+<p class="small muted">Moves the live business data onto the configuration built in phase 1. It starts when phase 1 is done.</p>
+<ol class="steps">{% endif %}{% set cls = {'Done': 'done', 'Next': 'next', 'Needs attention': 'warn', 'Locked': 'locked', 'To do': 'next', 'Coming next in the tool': 'locked'}[st.status] %}
+<li class="step {{ cls }}{{ ' focus' if st.focus }}" id="step-{{ st.key }}"><div class="num">{% if st.status == 'Done' %}&#10003;{% else %}{{ st.n }}{% endif %}</div>
 <div class="body"><div class="head"><b>{{ st.title }}</b> <span class="chip {{ cls }}">{{ st.status }}</span></div>
 <p>{{ st.summary }}</p>
 {% if st.stages %}<ol class="stages">{% for g in st.stages %}<li class="{{ 'done' if g.done else '' }}"><span>{% if g.done %}&#10003;{% else %}{{ loop.index }}{% endif %}</span> <b>{{ g.label }}</b><div class="small muted">{{ g.note }}</div></li>{% endfor %}</ol>{% endif %}
 {% if st.next %}<p class="small"><b>Next:</b> {{ st.next }}</p>{% endif %}
+{% if st.review %}<form method="post" action="{{ url_for('mark_reviewed', name=name, key=st.review) }}" class="inline">
+{% if st.reviewed %}<span class="small muted">Reviewed by {{ st.reviewed.by }}</span> <button name="undo" value="1" class="link">Undo</button>
+{% else %}<button>Mark as reviewed</button>{% endif %}</form>{% endif %}
 {% if target and st.status != 'Locked' %}{% set busy = action and action.status == 'running' %}
 {% if st.key in ('connect', 'catalog', 'rules', 'pricing', 'reconcile') %}<div class="actions">
 <label class="small okbox"><input type="checkbox" id="ok-{{ st.key }}"> I understand the orange buttons change the org</label><br>

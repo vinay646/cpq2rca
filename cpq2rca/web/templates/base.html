@@ -4,12 +4,13 @@
 <header><a href="{{ url_for('home') }}"><img src="{{ url_for('logo') }}" alt="{{ company }}"></a>
 <span class="t">CPQ to RCA Migration Tool</span>
 {% if name is defined %}<nav>
-<a href="{{ url_for('steps_page', name=name) }}">Migration steps</a>
+<a href="{{ url_for('steps_page', name=name) }}"><b>Migration steps</b></a>
 <a href="{{ url_for('dashboard', name=name) }}">Dashboard</a>
-<a href="{{ url_for('items', name=name) }}">Configuration</a>
-<a href="{{ url_for('mapping_page', name=name) }}">Mapping</a>
 <a href="{{ url_for('findings', name=name) }}">Findings</a>
+<a href="{{ url_for('items', name=name) }}">Configuration</a>
 <a href="{{ url_for('fields', name=name) }}">Fields</a>
+<a href="{{ url_for('mapping_page', name=name) }}">Mapping</a>
+<a href="{{ url_for('approvals_page', name=name) }}">Approvals &amp; docs</a>
 <a href="{{ url_for('cutover', name=name) }}">Cut-over</a>
 <a href="{{ url_for('home') }}">All runs</a>{% if is_admin %} <a href="{{ url_for('orgs_page') }}">Connect orgs</a>{% endif %}</nav>
 {% elif is_admin %}<nav><a href="{{ url_for('home') }}">All runs</a> <a href="{{ url_for('orgs_page') }}">Connect orgs</a></nav>{% endif %}
@@ -21,5 +22,12 @@
 </div>{% endif %}
 </header><main>
 {% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash">{{ m }}</div>{% endfor %}{% endwith %}
-{% block body %}{% endblock %}</main>
+{% block body %}{% endblock %}
+{% if name is defined %}{% set flow = [('dashboard', 'Dashboard'), ('findings', 'Findings'), ('items', 'Configuration'), ('fields', 'Fields'), ('mapping_page', 'Mapping'), ('approvals_page', 'Approvals & docs')] %}
+{% set ep = request.endpoint %}{% set eps = flow|map('first')|list %}
+{% if ep in eps %}{% set i = eps.index(ep) %}<div class="flowbar"><span class="small muted">Review order:</span>
+{% for e, label in flow %}<a href="{{ url_for(e, name=name) }}" class="{{ 'cur' if e == ep }}">{{ loop.index }} {{ label }}</a>{% if not loop.last %} &rsaquo; {% endif %}{% endfor %}
+{% if i + 1 < flow|length %}<a class="btn" href="{{ url_for(flow[i + 1][0], name=name) }}">Next: {{ flow[i + 1][1] }} &rarr;</a>
+{% else %}<a class="btn" href="{{ url_for('steps_page', name=name) }}">Back to Migration steps &rarr;</a>{% endif %}</div>{% endif %}{% endif %}
+</main>
 <footer>{{ company }} &middot; CPQ to RCA Migration Tool v{{ version }} &middot; Phase 1: Extract &amp; Explain</footer></body></html>

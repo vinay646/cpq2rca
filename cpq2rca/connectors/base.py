@@ -40,8 +40,8 @@ class Connector(ABC):
         return self.count(sobject, where)
 
     def automation(self, objects: list[str]) -> dict | None:
-        """Flows, Apex triggers and validation rules on the given objects:
-        {"apex_triggers": [...], "validation_rules": [...], "flows": [...], "errors": [...]}.
+        """Flows, Apex triggers, validation rules and approval processes on the given objects:
+        {"apex_triggers": [...], "validation_rules": [...], "flows": [...], "approval_processes": [...], "errors": [...]}.
         None means the source cannot provide it (e.g. a data-only export)."""
         return None
 
