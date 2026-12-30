@@ -1386,7 +1386,18 @@ def create_table(conn, spec: dict, recipe_id: str | None) -> dict:
     import base64
     out = {"api": spec["api"], "rows": len(spec["rows"]), "done": []}
     try:
-        r = conn.rest("POST", "tooling/sobjects/DecisionTable", table_metadata(spec))
+        import re
+        body, out["dropped"] = table_metadata(spec), []
+        for _ in range(6):  # older API versions refuse newer table properties: drop them and say so
+            try:
+                r = conn.rest("POST", "tooling/sobjects/DecisionTable", body)
+                break
+            except RuntimeError as e:
+                m = re.search(r"Property '(\w+)' not valid", str(e))
+                if not m or m.group(1) not in body["Metadata"]:
+                    raise
+                body["Metadata"].pop(m.group(1))
+                out["dropped"].append(m.group(1))
         out["id"] = dt = (r or {}).get("id")
         out["done"].append("created")
         cv = conn.create("ContentVersion", [{"Title": spec["api"], "PathOnClient": f"{spec['api']}.csv",

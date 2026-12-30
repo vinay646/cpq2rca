@@ -226,6 +226,7 @@ def test_lookup_rule_becomes_a_decision_table(work):
     assert r["errors"] == []
     t = next(x for x in r["tables"] if x["rule"] == "Employee tier discount")
     assert t["done"] == ["created", "rows loaded", "active", "on the pricing recipe"] and t["rows"] == 4
+    assert t["dropped"] == ["isVersioned"]  # refused on API 62.0 (live)
     assert t["skipped_rows"] == 1 and t["banded"]  # the product that is not in Revenue Cloud
     assert t["matched"] == ["Employee_Count__c -> EmployeeCount (same name in the pricing context)"]
     assert t["inputs"] == ["MinEmployees GreaterOrEqual EmployeeCount", "Product Equals Product",
