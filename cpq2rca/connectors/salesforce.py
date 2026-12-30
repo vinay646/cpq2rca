@@ -51,7 +51,13 @@ class SalesforceConnector(Connector):
         self._describe_cache: dict = {}
 
     def _set_token(self, access_token: str) -> None:
+        self._token = access_token
         self.s.headers["Authorization"] = f"Bearer {access_token}"
+
+    def session_for_browser(self) -> tuple[str, str]:
+        """(instance URL, access token) for a frontdoor login to a Setup page that has no API.
+        The token must never be printed or logged."""
+        return self.instance_url, self._token
 
     # Authentication helpers
 

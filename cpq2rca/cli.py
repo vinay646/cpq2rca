@@ -117,7 +117,8 @@ def main(argv=None):
     p.add_argument("--logo")
     p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
                                        "(plan / apply / rollback / inspect)")
-    p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate"])
+    p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate",
+                                      "use-copy", "use-original", "settings"])
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
@@ -208,6 +209,16 @@ def main(argv=None):
                 print(f"  context keys: {r['context']['keys']}")
             for e in r["errors"]:
                 print(f"  error: {e}")
+            return
+        if args.action in ("use-copy", "use-original", "settings"):
+            to = {"use-copy": "copy", "use-original": "base"}.get(args.action)
+            r = pricing_load.revenue_settings(make_connector(args.target), out, to)
+            print(f"Revenue Settings ({args.action}): before '{r.get('before')}' -> after '{r.get('after')}' "
+                  f"changed={r.get('changed')} errors {len(r['errors'])}")
+            for e in r["errors"]:
+                print(f"  error: {e}")
+            if r["errors"]:
+                raise SystemExit(1)
             return
         if args.action in ("activate", "deactivate"):
             r = pricing_load.set_copy_active(make_connector(args.target), out, args.action == "activate")

@@ -444,6 +444,18 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
                 ok, msg = conn.invoke_action("refreshDecisionTable", {"DecisionTableApiName": t})
                 if not ok:
                     errors.append({"object": "DecisionTable", "id": t, "error": msg})
+    if hasattr(conn, "rest") and _browser_ok(conn):
+        # quotes must not be left on a procedure that is about to be deleted
+        rs_ = revenue_settings(conn, run_dir, None)
+        if rs_.get("before") and rs_["before"] == rs_.get("copy"):
+            back = revenue_settings(conn, run_dir, "base")
+            if back["errors"] or back.get("after") != back.get("base"):
+                errors.append({"object": "RevenueSettings", "error": "quotes still use the copy; it was not "
+                               f"deleted: {back['errors']}"})
+                result = {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted),
+                          "errors": errors}
+                return result
+            deleted["RevenueSettings (switched back)"] += 1
     if hasattr(conn, "rest"):
         pr = rollback_procedure(conn, run_dir)
         if pr["deleted"]:
@@ -1573,3 +1585,40 @@ def rollback_tables(conn) -> dict:
     if docs:
         conn.delete(sorted(set(docs)))
     return {"deleted": deleted, "errors": errors}
+
+
+# ------------------------------------------------------------------ Revenue Settings (quotes use the copy)
+def _browser_ok(conn) -> bool:
+    if not hasattr(conn, "session_for_browser"):
+        return False
+    try:
+        import playwright  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def revenue_settings(conn, run_dir: Path, to: str | None) -> dict:
+    """to: "copy" (quotes use the copy), "base" (back to the org's own procedure) or None (read only)."""
+    res = {"action": f"revenue settings {to or 'read'}", "at": _now(), "errors": []}
+    procs = procedures(conn)
+    copy = next((p for p in procs if p["ours"]), None)
+    base = next((p for p in procs if not p["ours"] and p["active_version"]), None)
+    res["copy"], res["base"] = copy and copy.get("Name"), base and base.get("Name")
+    if to == "copy" and not (copy and copy["active_version"]):
+        res["errors"].append("the procedure copy is missing or inactive: run pricing apply and activate first")
+        return res
+    if to == "base" and not base:
+        res["errors"].append("no active procedure of the org's own to switch back to")
+        return res
+    if not _browser_ok(conn):
+        res["errors"].append("Revenue Settings has no API: this needs a Salesforce org and Playwright with Chromium")
+        return res
+    from . import revenue_settings as rs
+    label = {"copy": res["copy"], "base": res["base"]}.get(to)
+    r = rs.read_or_set(conn, label, run_dir, fallback=res["base"] if to == "copy" else None)
+    res.update(r)
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "revenue_settings.json").write_text(json.dumps(res, indent=1))
+    return res
