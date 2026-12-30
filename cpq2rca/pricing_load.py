@@ -1375,13 +1375,19 @@ def _tooling_dt(conn, dt_id):
 def _set_table_status(conn, dt: str, status: str) -> None:
     """Versioned CSV tables change status on their file-import version; on older API versions (no versions)
     the table's own Metadata status is set (a full-Metadata PATCH)."""
-    try:
-        conn.rest("PATCH", f"{DT_PATH}/definitions/{dt}/versions/1", {"versionStatus": status})
-        return
-    except RuntimeError as e:
-        if "404" not in str(e) and "NOT_FOUND" not in str(e):
-            raise
     md = dict(_tooling_dt(conn, dt).get("Metadata") or {})
+    vers = [v.get("versionNumber") for v in md.get("decisionTableFileImportVersions") or [] if v.get("versionNumber")]
+    path = f"{DT_PATH}/definitions/{dt}/versions/{(vers or [1])[-1]}"
+    for call in ([conn.rest] + ([lambda m, p, b: conn.rest_newest(m, p, b)] if hasattr(conn, "rest_newest") else [])):
+        try:
+            call("PATCH", path, {"versionStatus": status})
+            return
+        except RuntimeError as e:
+            last = e
+            if "404" not in str(e) and "NOT_FOUND" not in str(e):
+                raise
+    if vers:
+        raise RuntimeError(f"version status change: {last}")
     md["status"] = status
     conn.rest("PATCH", f"tooling/sobjects/DecisionTable/{dt}", {"Metadata": md})
 
@@ -1424,6 +1430,8 @@ def create_table(conn, spec: dict, recipe_id: str | None) -> dict:
                     ("Completed", "CompletedWithErrors", "Failed"))
         st = (rec.get("Metadata") or {}).get("uploadStatus")
         out["upload"] = st
+        out["versions"] = [(v.get("versionNumber"), v.get("versionStatus"))
+                           for v in (rec.get("Metadata") or {}).get("decisionTableFileImportVersions") or []]
         if st != "Completed":
             raise RuntimeError(f"row upload ended {st} (rows the table could not read are dropped silently)")
         out["done"].append("rows loaded")
