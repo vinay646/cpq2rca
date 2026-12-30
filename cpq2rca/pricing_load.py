@@ -1682,3 +1682,61 @@ def revision_check(conn, run_dir: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "revision_check.json").write_text(json.dumps(res, indent=1))
     return res
+
+
+LOOKUP_FIRST = ("LookUpName", "LookUpApiName", "LookUpId")
+
+
+def lookup_params_first(body: dict) -> list[str]:
+    """Put a lookup step's table parameters before its other parameters. The org reads the table's input columns
+    from LookUpId; column parameters listed before it (as the org's own GET returns them) were refused at create
+    with "<column> isn't a valid variable name"."""
+    hit = []
+    for s in body["versions"][0]["steps"]:
+        ps = (s.get("customElement") or {}).get("parameters")
+        if ps and any(p.get("name") == "LookUpId" for p in ps):
+            first = [p for n in LOOKUP_FIRST for p in ps if p.get("name") == n]
+            rest = [p for p in ps if p.get("name") not in LOOKUP_FIRST]
+            if ps[:len(first)] != first:
+                s["customElement"]["parameters"] = first + rest
+                hit.append(s["name"])
+    return hit
+
+
+def revision_probe(conn, run_dir: Path) -> dict:
+    """Create a throwaway copy of the org's procedure (no rules, inactive, never selectable by quotes), with lookup
+    parameters first, to see whether the org keeps the renewal step's lookup inputs; then delete it."""
+    res = {"action": "revision probe", "at": _now(), "errors": []}
+    base = next((p for p in procedures(conn) if not p["ours"] and p["active_version"]), None)
+    if not base:
+        res["errors"].append("no base procedure")
+        return res
+    body, _ = copy_payload(conn.rest("GET", f"{ES_PATH}/{base['Id']}"), [])
+    body.update(apiName="CPQ2RCA_Probe", name="CPQ2RCA Probe", description="cpq2rca-probe: deleted after the check")
+    body["versions"][0].update(apiName="CPQ2RCA_Probe_V1", name="CPQ2RCA Probe V1")
+    res["reordered"] = lookup_params_first(body)
+    want = {s["name"]: {p["name"] for p in s["customElement"]["parameters"]}
+            for s in body["versions"][0]["steps"] if s.get("actionType") == "PriceRevision"}
+    new_id = None
+    try:
+        r = conn.rest("POST", ES_PATH, body)
+        new_id = (r or {}).get("id")
+        res["accepted"] = True
+        steps, _ = _revision_steps(conn, new_id)
+        res["kept"] = {s["name"]: sorted(want.get(s["name"], set())
+                                         - {p["name"] for p in s["customElement"]["parameters"]}) == []
+                       for s in steps}
+    except RuntimeError as e:
+        res["accepted"] = False
+        res["error"] = str(e)[:600]
+    finally:
+        if new_id:
+            try:
+                conn.rest("DELETE", f"{ES_PATH}/{new_id}")
+                res["deleted"] = True
+            except RuntimeError as e:
+                res["errors"].append(f"DELETE THE PROBE BY HAND (CPQ2RCA_Probe): {e}"[:400])
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "revision_probe.json").write_text(json.dumps(res, indent=1))
+    return res
