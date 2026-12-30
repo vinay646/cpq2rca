@@ -1368,8 +1368,13 @@ def table_csv(spec: dict) -> str:
     return buf.getvalue()
 
 
+def _dtrest(conn):
+    """Decision-table calls go to the org's newest API version (versioned CSV tables need it)."""
+    return getattr(conn, "rest_latest", conn.rest)
+
+
 def _tooling_dt(conn, dt_id):
-    return conn.rest("GET", f"tooling/sobjects/DecisionTable/{dt_id}") or {}
+    return _dtrest(conn)("GET", f"tooling/sobjects/DecisionTable/{dt_id}") or {}
 
 
 def _set_table_status(conn, dt: str, status: str) -> None:
@@ -1378,7 +1383,7 @@ def _set_table_status(conn, dt: str, status: str) -> None:
     md = dict(_tooling_dt(conn, dt).get("Metadata") or {})
     vers = [v.get("versionNumber") for v in md.get("decisionTableFileImportVersions") or [] if v.get("versionNumber")]
     path = f"{DT_PATH}/definitions/{dt}/versions/{(vers or [1])[-1]}"
-    for call in ([conn.rest] + ([lambda m, p, b: conn.rest_newest(m, p, b)] if hasattr(conn, "rest_newest") else [])):
+    for call in [_dtrest(conn)]:
         try:
             call("PATCH", path, {"versionStatus": status})
             return
@@ -1389,7 +1394,7 @@ def _set_table_status(conn, dt: str, status: str) -> None:
     if vers:
         raise RuntimeError(f"version status change: {last}")
     md["status"] = status
-    conn.rest("PATCH", f"tooling/sobjects/DecisionTable/{dt}", {"Metadata": md})
+    _dtrest(conn)("PATCH", f"tooling/sobjects/DecisionTable/{dt}", {"Metadata": md})
 
 
 def _wait(fn, ok, timeout=180, step=4):
@@ -1405,13 +1410,14 @@ def _wait(fn, ok, timeout=180, step=4):
 def create_table(conn, spec: dict, recipe_id: str | None) -> dict:
     """Create, fill, activate and register one CSV decision table. Returns {id, steps done, error}."""
     import base64
-    out = {"api": spec["api"], "rows": len(spec["rows"]), "done": []}
+    out = {"api": spec["api"], "rows": len(spec["rows"]), "done": [],
+           "api_version": conn.latest_version() if hasattr(conn, "latest_version") else None}
     try:
         import re
         body, out["dropped"] = table_metadata(spec), []
         for _ in range(6):  # older API versions refuse newer table properties: drop them and say so
             try:
-                r = conn.rest("POST", "tooling/sobjects/DecisionTable", body)
+                r = _dtrest(conn)("POST", "tooling/sobjects/DecisionTable", body)
                 break
             except RuntimeError as e:
                 m = re.search(r"Property '(\w+)' not valid", str(e))
@@ -1425,7 +1431,9 @@ def create_table(conn, spec: dict, recipe_id: str | None) -> dict:
                                             "VersionData": base64.b64encode(table_csv(spec).encode()).decode()}])[0]
         if not cv.get("success"):
             raise RuntimeError(f"file: {_errors(cv)}")
-        conn.rest("POST", f"{DT_PATH}/{dt}/file?versionNumber=1", {"fileId": cv["id"]})
+        rec = _tooling_dt(conn, dt)
+        vers = [v.get("versionNumber") for v in (rec.get("Metadata") or {}).get("decisionTableFileImportVersions") or []]
+        _dtrest(conn)("POST", f"{DT_PATH}/{dt}/file?versionNumber={(vers or [1])[-1]}", {"fileId": cv["id"]})
         rec = _wait(lambda: _tooling_dt(conn, dt), lambda x: (x.get("Metadata") or {}).get("uploadStatus") in
                     ("Completed", "CompletedWithErrors", "Failed"))
         st = (rec.get("Metadata") or {}).get("uploadStatus")
@@ -1511,7 +1519,7 @@ def rollback_tables(conn) -> dict:
             if (_tooling_dt(conn, r["Id"]).get("Metadata") or {}).get("status") in ("Active",
                                                                                    "ActivationInProgress"):
                 _set_table_status(conn, r["Id"], "Inactive")
-            conn.rest("DELETE", f"tooling/sobjects/DecisionTable/{r['Id']}")
+            _dtrest(conn)("DELETE", f"tooling/sobjects/DecisionTable/{r['Id']}")
             deleted += 1
         except RuntimeError as e:
             errors.append({"object": "DecisionTable", "id": r["Id"], "error": str(e)[:400]})

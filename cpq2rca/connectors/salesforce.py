@@ -275,6 +275,21 @@ class SalesforceConnector(Connector):
         Raises RuntimeError with Salesforce's message on 4xx/5xx."""
         return self._send(method, f"{self.api}/{path.lstrip('/')}", **({"json": body} if body is not None else {}))
 
+    def latest_version(self) -> str:
+        """The newest REST API version the org serves (GET /services/data lists them)."""
+        if not getattr(self, "_latest", None):
+            try:
+                vs = self._send("GET", f"{self.instance_url}/services/data") or []
+                self._latest = "v" + max((v["version"] for v in vs), key=lambda x: float(x))
+            except (RuntimeError, ValueError, KeyError, TypeError):
+                self._latest = self.api.rsplit("/", 1)[-1]
+        return self._latest
+
+    def rest_latest(self, method: str, path: str, body=None):
+        """rest() on the org's newest API version (resources newer than the default version)."""
+        return self._send(method, f"{self.instance_url}/services/data/{self.latest_version()}/{path.lstrip('/')}",
+                          **({"json": body} if body is not None else {}))
+
     def rest_newest(self, method: str, path: str, body=None, versions=("v66.0", "v65.0", "v64.0", "v63.0")):
         """Like rest(), on the newest of these API versions the org serves (for resources newer than
         the default version). Returns (version used, response)."""
