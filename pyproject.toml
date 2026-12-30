@@ -12,6 +12,8 @@ dependencies = ["requests>=2.31", "networkx>=3.0", "python-docx>=1.1", "openpyxl
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Revenue Settings has no API: the app drives its Setup page (then run: python -m playwright install chromium)
+browser = ["playwright>=1.40"]
 
 [project.scripts]
 cpq2rca = "cpq2rca.cli:main"

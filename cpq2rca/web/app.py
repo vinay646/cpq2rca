@@ -397,11 +397,21 @@ def create_app(runs_dir="runs", password: str | None = None,
                     "catalog_rollback": "Roll back the catalog (and its product rules)",
                     "rules_plan": "Translate the product rules", "rules_apply": "Create the constraint models",
                     "rules_rollback": "Roll back the constraint models", "pricing_plan": "Plan the pricing",
-                    "pricing_apply": "Create discount tiers and the pricing procedure copy",
+                    "pricing_apply": "Create discount tiers, context fields and the pricing procedure copy",
+                    "pricing_check_context": "Check the pricing context",
+                    "pricing_test": "Test prices with sample quotes",
+                    "pricing_activate": "Activate the pricing procedure copy",
+                    "pricing_deactivate": "Deactivate the pricing procedure copy",
+                    "pricing_settings": "Read which procedure quotes use",
+                    "pricing_use_copy": "Use the copy for quotes (Revenue Settings)",
+                    "pricing_use_original": "Use the org's own procedure for quotes (Revenue Settings)",
+                    "pricing_check_revision": "Check the renewal price increase step",
                     "pricing_rollback": "Roll back the pricing",
                     "reconcile": "Reconcile"}
+    # pricing_test switches an inactive copy on for the test, then off again: it changes the org briefly
     WRITES = {"catalog_apply", "catalog_rollback", "rules_apply", "rules_rollback", "pricing_apply",
-              "pricing_rollback"}
+              "pricing_rollback", "pricing_test", "pricing_activate", "pricing_deactivate", "pricing_use_copy",
+              "pricing_use_original"}
 
     @app.route("/run/<name>/pricing")
     def pricing_page(name):
@@ -410,8 +420,13 @@ def create_app(runs_dir="runs", password: str | None = None,
 
         r = load(name)
         tr = pricing_load.translate(Dataset(run_path(name)))
-        last = read_json(run_path(name) / "pricing" / "last_result.json")
-        return render_template("pricing.html", name=name, r=r, s=r["summary"], tr=tr, last=last)
+        p = run_path(name) / "pricing"
+        from ..steps import pricing_stages
+        last = read_json(p / "last_result.json")
+        return render_template("pricing.html", name=name, r=r, s=r["summary"], tr=tr, last=last,
+                               stages=pricing_stages(run_path(name)), test=read_json(p / "procedure_test.json"),
+                               rs=read_json(p / "revenue_settings.json"), cc=read_json(p / "context_check.json"),
+                               rev=read_json(p / "revision_check.json"))
 
     @app.route("/run/<name>/rules")
     def rules_page(name):
@@ -552,8 +567,20 @@ def create_app(runs_dir="runs", password: str | None = None,
                         r = pricing_load.apply(conn, Dataset(base), base, t["label"])
                         job["log"].append(f"Created: {r['created']}")
                         job["log"] += [f"{m} tiers: {how}" for m, how in r["schedules"].items()]
+                        cx = r.get("context") or {}
+                        job["log"] += [f"Context: {x['field']} ({x['level']}) -> tag {x['tag']} on {x['node']}"
+                                       for x in cx.get("fields") or []]
+                        job["log"] += [f"Context: created {c.get('type')} {c.get('name', '')}"
+                                       for c in cx.get("created") or []]
+                        if cx.get("reused"):
+                            job["log"].append(f"Context: {len(cx['reused'])} item(s) already there, reused")
+                        job["log"] += [f"Context: not added {x['field']} ({x['reason']})" for x in cx.get("skipped") or []]
                         pr = r.get("procedure") or {}
                         job["log"] += [f"Pricing procedure: added {a['rule']}" for a in pr.get("added") or []]
+                        job["log"] += [f"Decision table {t.get('api')}: {t.get('rows')} row(s), {', '.join(t.get('done') or [])}"
+                                       + (f"; error: {t['error']}" if t.get("error") else "")
+                                       for t in pr.get("tables") or []]
+                        job["log"] += [f"Changed in the copy: {x}" for x in pr.get("repairs") or []]
                         job["log"] += [f"Pricing procedure: manual {a['rule']} ({a['reason']})"
                                        for a in pr.get("skipped") or []]
                         job["log"] += [f"Refreshed decision table {x}" for x in r["refreshed"]]
@@ -561,7 +588,44 @@ def create_app(runs_dir="runs", password: str | None = None,
                     elif action == "pricing_rollback":
                         r = pricing_load.rollback(conn, base, t["label"])
                         job["log"].append(f"Deleted: {r['deleted']}")
-                        job["log"] += [f"error: {e['object']} {e['id']}: {e['error']}" for e in r["errors"][:50]]
+                        job["log"] += [f"Context: {x}" for x in r.get("context_kept") or []]
+                        job["log"] += [f"error: {e.get('object')} {e.get('id', '')}: {e.get('error')}"
+                                       for e in r["errors"][:50]]
+                    elif action == "pricing_check_context":
+                        r = pricing_load.context_check(conn, Dataset(base), base)
+                        job["log"].append(f"Context {r.get('context')} used by {r.get('procedure')}")
+                        for x in r["fields"]:
+                            job["log"].append(
+                                f"{x['cpq_field']}: tag {x['tag'] or '(none)'} ({x['how'] or 'no match'}); "
+                                f"{'on ' + str(x['node']) if x['on_context'] else 'NOT on the context'}; filled on "
+                                f"quotes from {x['filled_from'] or 'nothing'}")
+                        job["log"] += [f"error: {e}" for e in r["errors"]]
+                    elif action == "pricing_test":
+                        r = pricing_load.test_procedure(conn, Dataset(base), base)
+                        ok = sum(1 for x in r["lines"] if str(x.get("verdict", "")).startswith("match"))
+                        job["log"].append(f"{ok} of {len(r['lines'])} sample line(s) match CPQ")
+                        job["log"] += [f"Line {x['line']}: rule {x['rule']}, {x['case']} -> {x['verdict']}"
+                                       for x in r["lines"]]
+                        job["log"] += [f"note: {n}" for n in r.get("notes") or []]
+                        job["log"] += [f"error: {e}" for e in r["errors"]]
+                    elif action in ("pricing_activate", "pricing_deactivate"):
+                        r = pricing_load.set_copy_active(conn, base, action == "pricing_activate")
+                        job["log"].append(f"{r.get('procedure')}: active = {r.get('active')}")
+                        job["log"] += [f"error: {e}" for e in r["errors"]]
+                    elif action in ("pricing_settings", "pricing_use_copy", "pricing_use_original"):
+                        to = {"pricing_use_copy": "copy", "pricing_use_original": "base"}.get(action)
+                        r = pricing_load.revenue_settings(conn, base, to)
+                        job["log"].append(f"Quotes used: {r.get('before')}; now: {r.get('after')}")
+                        job["log"] += [f"error: {e}" for e in r["errors"]]
+                    elif action == "pricing_check_revision":
+                        r = pricing_load.revision_check(conn, base)
+                        for s_ in r["steps"]:
+                            lk = s_["lookup"]
+                            job["log"].append(f"{s_['step']}: missing in the copy {s_['missing_in_copy'] or 'nothing'}; "
+                                              f"lookup table {lk.get('name')} {lk.get('status')}, inputs "
+                                              f"{', '.join(lk.get('inputs') or [])}")
+                        job["log"].append(f"Index rates in the org: {r.get('IndexRate_rows')}")
+                        job["log"] += [f"error: {e}" for e in r["errors"]]
                     elif action == "catalog_rollback":
                         r = catalog_load.rollback(conn, base, t["label"])
                         catalog_load.write_plan(conn, Dataset(base), base, t["label"])

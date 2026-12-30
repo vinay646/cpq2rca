@@ -59,6 +59,23 @@ The user needs read access to the SBQQ (and optional sbaa) objects. Only describ
 **View Setup and Configuration**; without it that part is reported as incomplete and the rest of the run continues.
 Fields that do not exist in the org's CPQ package version are skipped and logged in the manifest.
 
+## Pricing in the web UI
+
+Migration steps → Pricing walks through four stages, each shown with its state:
+
+1. **Create**: discount tiers, the custom fields the price rules read (Revenue Cloud fields + pricing context), and
+   the procedure copy with the price rules and decision tables.
+2. **Test prices**: sample quotes priced through the org's procedure and the copy, each line checked against CPQ.
+3. **Activate the copy**.
+4. **Use it for quotes**: Revenue Settings names the copy; every quote in the org is then priced by it.
+   **Use the original for quotes** switches back at any time.
+
+Read-only checks: which procedure quotes use, the pricing context (each rule field's tag and the quote field that
+fills it), and the renewal price increase step. Buttons that change the org need the step's confirmation box.
+Revenue Settings has no API, so the server running the app needs `pip install 'cpq2rca[browser]'` and
+`python -m playwright install chromium`; without them the app says so and changes nothing. Rollback switches quotes
+back to the org's procedure before deleting the copy, and stops if it cannot read Revenue Settings.
+
 ## Web UI security
 
 `cpq2rca serve` listens on `127.0.0.1` by default, so only your own machine can reach it. Run outputs contain

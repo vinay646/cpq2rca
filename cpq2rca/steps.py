@@ -20,6 +20,37 @@ def _read(p: Path):
         return None
 
 
+def pricing_stages(run_dir: Path) -> dict:
+    """Where the pricing copy stands, from the results the pricing actions left in the run."""
+    p = Path(run_dir) / "pricing"
+    last, test = _read(p / "last_result.json"), _read(p / "procedure_test.json")
+    act, deact = _read(p / "procedure_activate.json"), _read(p / "procedure_deactivate.json")
+    rs = _read(p / "revenue_settings.json")
+    applied = bool(last and last.get("action") == "apply")
+    since = last["at"] if applied else "~"
+    test = test if test and test.get("at", "") >= since else None
+    lines = (test or {}).get("lines") or []
+    test_ok = bool(lines) and all(str(x.get("verdict", "")).startswith("match") for x in lines) \
+        and not (test or {}).get("errors")
+    acts = [x for x in (act, deact) if x and x.get("at", "") >= since]
+    state = max(acts, key=lambda x: x["at"]) if acts else None
+    active = bool(state and state.get("active"))
+    rs = rs if rs and rs.get("at", "") >= since else None
+    uses_copy = bool(rs and not rs.get("errors") and rs.get("after") and rs.get("after") == rs.get("copy"))
+    stages = [
+        ("Create", applied, f"created {last['at'][:16].replace('T', ' ')}" if applied else "not yet"),
+        ("Test prices", test_ok, (f"{sum(1 for x in lines if str(x.get('verdict', '')).startswith('match'))} of "
+                                  f"{len(lines)} line(s) match CPQ" if lines else
+                                  "test stopped: " + "; ".join(map(str, test.get("errors") or ["no lines"]))[:120])
+         if test else "not tested yet"),
+        ("Activate the copy", active, "active" if active else ("inactive" if state else "not activated yet")),
+        ("Use it for quotes", uses_copy, (f"quotes use {rs.get('after')}" if rs and rs.get("after") else
+                                          "not switched yet")),
+    ]
+    return {"tested": bool(test), "test_ok": test_ok, "test_lines": len(lines), "active": active, "quotes_use_copy": uses_copy,
+            "list": [{"label": a, "done": b, "note": c} for a, b, c in stages]}
+
+
 def steps(run_dir: Path, analysis: dict) -> list[dict]:
     run_dir = Path(run_dir)
     tc = _read(run_dir / "target_check.json")
@@ -123,19 +154,35 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
     links = [("Pricing design", "pricing_page")]
     if p_plan:
         links.append(("Pricing_Plan.xlsx", "file:pricing/Pricing_Plan.xlsx"))
+    stages = pricing_stages(run_dir)
     if not catalog_done:
         st, summ, nxt = LOCKED, f"{npr} CPQ pricing record(s).", "Needs the catalog loaded (step 3)."
     elif p_last and p_last.get("action") == "apply":
         c = p_last.get("created") or {}
-        st = DONE if (c.get("PriceAdjustmentTier") or c.get("PricingProcedure")) and not p_last["errors"] else ATTENTION
         pr = p_last.get("procedure") or {}
-        summ = (f"Loaded {p_last['at'][:10]}: {c.get('PriceAdjustmentTier', 0)} discount tier(s); pricing procedure "
-                f"copy {'created (inactive)' if c.get('PricingProcedure') else 'not created'} with "
-                f"{len(pr.get('added') or [])} price rule(s), {len(pr.get('skipped') or [])} left for manual work; "
-                f"{len(p_last['errors'])} error(s).")
-        nxt = ("Open CPQ2RCA_PricingProcedure in Revenue Cloud, simulate a quote, add the rules marked manual, then "
-               "activate it (or point Revenue Settings at it)." if st == DONE else
-               "Fix the errors shown, roll back and create again.")
+        cx = p_last.get("context") or {}
+        made = c.get("PriceAdjustmentTier") or c.get("PricingProcedure")
+        summ = (f"Loaded {p_last['at'][:10]}: {c.get('PriceAdjustmentTier', 0)} discount tier(s); "
+                f"{len(cx.get('fields') or [])} custom field(s) added to the pricing context; pricing procedure copy "
+                f"{'created' if c.get('PricingProcedure') else 'not created'} with {len(pr.get('added') or [])} price "
+                f"rule(s) ({len(pr.get('tables') or [])} as decision tables), {len(pr.get('skipped') or [])} left for "
+                f"manual work; {len(p_last['errors'])} error(s).")
+        if not made or p_last["errors"]:
+            st, nxt = ATTENTION, "Fix the errors shown, roll back and create again."
+        elif not stages["tested"]:
+            st, nxt = NEXT, "Test prices: sample quotes are priced through the org's procedure and the copy."
+        elif not stages["test_ok"]:
+            st, nxt = ATTENTION, ("Some test lines do not match CPQ: see the price test on the pricing page."
+                                  if stages["test_lines"] else "The price test could not run: see the reason above.")
+        elif not stages["active"]:
+            st, nxt = NEXT, "Activate the copy (quotes still use the org's own procedure until step 4)."
+        elif not stages["quotes_use_copy"]:
+            st, nxt = NEXT, ("Use the copy for quotes: Revenue Settings then names it, and every quote in the org "
+                             "is priced by it. Assign the permission set CPQ2RCA_Migrated_Fields to sales users and "
+                             "add the migrated fields to the quote line editor first.")
+        else:
+            st, nxt = DONE, ("Quotes use the copy. Price a real quote to check, and add the rules marked manual. "
+                             "Use the original again at any time.")
     else:
         pc = (p_plan or {}).get("counts") or {}
         st = NEXT
@@ -147,7 +194,8 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
         nxt = ("Plan, read the pricing design, then create: discount tiers and an inactive copy of the pricing "
                "procedure with the price rules added.")
     out.append({"key": "pricing", "title": "Pricing (discount schedules, price rules, block prices)", "status": st,
-                "summary": summ, "next": nxt, "links": links})
+                "summary": summ, "next": nxt, "links": links,
+                "stages": stages["list"] if p_last and p_last.get("action") == "apply" else []})
 
     # 6. Contracts and open quotes
     if not rd:

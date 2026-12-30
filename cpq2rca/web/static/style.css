@@ -69,3 +69,10 @@ form.inline { display: inline-block; margin: 6px 8px 0 0; }
 div.actions { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
 button.warnbtn { background: #a35f00; }
 button[disabled] { opacity: .5; cursor: not-allowed; }
+ol.stages { list-style: none; display: flex; gap: 8px; padding: 0; margin: 8px 0; flex-wrap: wrap; }
+ol.stages li { flex: 1 1 150px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: #fff; }
+ol.stages li span { display: inline-block; width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 50%; background: var(--line); color: #5b6573; font-size: 12px; font-weight: 700; }
+ol.stages li.done { border-color: #bfe3cd; background: #f3fbf6; }
+ol.stages li.done span { background: #1f8a4c; color: #fff; }
+div.btnrow { margin: 4px 0; } div.btnrow > span { display: inline-block; min-width: 120px; }
+label.okbox { display: inline-block; margin-bottom: 2px; }
