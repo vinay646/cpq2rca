@@ -336,6 +336,9 @@ cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
   and checks each line against the discount the CPQ formula gives. Salesforce prices only with an active procedure,
   so the copy is switched on for the test and off again; quotes keep using the procedure in Revenue Settings.
   Full result: `pricing/procedure_test.json`.
+- **Activate:** `cpq2rca pricing activate|deactivate --target ...` (workflow `pricing_action`) switches the copy's
+  version on or off. Quotes use it only once Revenue Settings (or a procedure plan) names it. The price test leaves
+  an already active copy active; rollback deactivates before deleting.
 - **Known org difference:** some orgs refuse, at create, the lookup inputs of the copied Price Revision step
   (`ValidStartDate`, `ValidEndDate`, `Region`). The copy drops them and lists each change; check renewal price
   revision in the copy before activating it.

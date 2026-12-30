@@ -117,7 +117,7 @@ def main(argv=None):
     p.add_argument("--logo")
     p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
                                        "(plan / apply / rollback / inspect)")
-    p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test"])
+    p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate"])
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
@@ -206,6 +206,12 @@ def main(argv=None):
                 print(f"  context node {node}: {len(attrs)} tags: {', '.join(attrs)[:1500]}")
             if r.get("context"):
                 print(f"  context keys: {r['context']['keys']}")
+            for e in r["errors"]:
+                print(f"  error: {e}")
+            return
+        if args.action in ("activate", "deactivate"):
+            r = pricing_load.set_copy_active(make_connector(args.target), out, args.action == "activate")
+            print(f"Pricing {args.action}: {r.get('procedure')} active={r.get('active')} errors {len(r['errors'])}")
             for e in r["errors"]:
                 print(f"  error: {e}")
             return

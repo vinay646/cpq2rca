@@ -272,3 +272,22 @@ def test_lookup_rule_setting_the_list_price_becomes_override_rows(work):
     body = json.loads((org / f"_es_{r['created']['id']}.json").read_text())
     pam = next(s for s in body["versions"][0]["steps"] if s.get("actionType") == "PriceAdjustmentMatrix")
     assert "Discount" not in {p["name"] for p in pam["customElement"]["parameters"]}  # no discount written
+
+
+def test_activate_and_deactivate_the_copy(work):
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    assert "apply first" in pricing_load.set_copy_active(conn, work, True)["errors"][0]
+    add_live_like_rule(work)
+    (work / "pricing").mkdir(exist_ok=True)
+    (work / "pricing" / "tag_map.json").write_text(json.dumps({"Employee_Count__c": "EmployeeCount"}))
+    catalog_load.apply(conn, Dataset(work), work)
+    pricing_load.apply_procedure(conn, Dataset(work), work)
+    r = pricing_load.set_copy_active(conn, work, True)
+    assert r["errors"] == [] and r["active"] is True
+    t = pricing_load.test_procedure(conn, Dataset(work), work)
+    assert t["was_active"] is True and t["switched_off_again"] is None  # the test leaves an active copy active
+    assert pricing_load.set_copy_active(conn, work, False)["active"] is False
+    pricing_load.set_copy_active(conn, work, True)
+    rb = pricing_load.rollback(conn, work)  # rollback deactivates, then deletes
+    assert rb["errors"] == [] and rb["deleted"]["PricingProcedure"] == 1
