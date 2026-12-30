@@ -133,7 +133,7 @@ def test_procedure_copy_with_price_rules(work):
     assert added["Large customer discount"]["formula"] == "IF(EmployeeCount >= 500, 10, 5)"
     skipped = {s["rule"]: s["reason"] for s in r["skipped"]}
     assert "Account_Industry__c" in skipped["Education sector discount"]  # no tag for a custom quote field
-    assert "lookup table" in skipped["Regional price uplift"]
+    assert "only the line discount" in skipped["Regional price uplift"]
     body = json.loads((org / f"_es_{r['created']['id']}.json").read_text())
     v = body["versions"][0]
     assert body["description"].startswith("cpq2rca:") and v["enabled"] is False  # left inactive
@@ -185,3 +185,68 @@ def test_price_test_switches_the_copy_off_again(work):
     assert not any(v["IsActive"] for v in vers if "CPQ2RCA" in (v.get("ApiName") or ""))
     lines = [{"NetUnitPrice": {"value": 90.0, "dataPath": ["CTX_Quote_1", "CTX_QuoteLineItem_2"]}}]
     assert pricing_load._line_values(lines, "NetUnitPrice") == {1: 90.0}  # header is _1: first line is 1
+
+
+def add_live_like_lookup(work):
+    """Like the live org: discount by employee tier and product, from SBQQ__LookupData__c."""
+    ext = work / "extract"
+
+    def put(obj, recs):
+        f = ext / f"{obj}.json"
+        f.write_text(json.dumps((json.loads(f.read_text()) if f.exists() else []) + recs))
+    put("SBQQ__PriceRule__c", [{"Id": "a26L1", "Name": "Employee tier discount", "SBQQ__Active__c": True,
+                                "SBQQ__TargetObject__c": "Calculator", "SBQQ__ConditionsMet__c": "Any",
+                                "SBQQ__EvaluationEvent__c": "On Calculate", "SBQQ__EvaluationOrder__c": 7,
+                                "SBQQ__LookupObject__c": "SBQQ__LookupData__c"}])
+    put("SBQQ__PriceCondition__c", [
+        {"Id": f"a1XL{i}", "SBQQ__Rule__c": "a26L1", "SBQQ__Index__c": i, "SBQQ__Object__c": "Quote Line",
+         "SBQQ__Field__c": "Product Code", "SBQQ__Operator__c": "equals", "SBQQ__FilterType__c": "Value",
+         "SBQQ__Value__c": code} for i, code in ((1, "LIC-CORE"), (2, "ADD-ANL"))])
+    put("SBQQ__LookupQuery__c", [
+        {"Id": "a1QL1", "SBQQ__PriceRule2__c": "a26L1", "SBQQ__TestedField__c": "Employee_Count__c",
+         "SBQQ__Operator__c": "greater or equals", "SBQQ__LookupField__c": "Min_Employees__c"},
+        {"Id": "a1QL2", "SBQQ__PriceRule2__c": "a26L1", "SBQQ__TestedField__c": "SBQQ__Product__c",
+         "SBQQ__Operator__c": "equals", "SBQQ__LookupField__c": "SBQQ__Product__c"}])
+    put("SBQQ__PriceAction__c", [{"Id": "a1VL1", "SBQQ__Rule__c": "a26L1", "SBQQ__TargetObject__c": "Quote Line",
+                                  "SBQQ__Field__c": "Discount (%)", "SBQQ__SourceLookupField__c": "Discount__c"}])
+    put("lookup__SBQQ__LookupData__c", [
+        {"Id": "L1", "SBQQ__Product__c": "01t5g0000000004AAA", "Min_Employees__c": 0, "Discount__c": 5},
+        {"Id": "L2", "SBQQ__Product__c": "01t5g0000000004AAA", "Min_Employees__c": 500, "Discount__c": 10},
+        {"Id": "L3", "SBQQ__Product__c": "01t5g0000000004AAA", "Min_Employees__c": 1000, "Discount__c": 15},
+        {"Id": "L4", "SBQQ__Product__c": "01t5g0000000005AAA", "Min_Employees__c": 0, "Discount__c": 3},
+        {"Id": "L5", "SBQQ__Product__c": "01tNOTLOADED00001", "Min_Employees__c": 0, "Discount__c": 9}])
+
+
+def test_lookup_rule_becomes_a_decision_table(work):
+    add_live_like_lookup(work)
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    catalog_load.apply(conn, Dataset(work), work)
+    r = pricing_load.apply_procedure(conn, Dataset(work), work)
+    assert r["errors"] == []
+    t = next(x for x in r["tables"] if x["rule"] == "Employee tier discount")
+    assert t["done"] == ["created", "rows loaded", "active", "on the pricing recipe"] and t["rows"] == 4
+    assert t["skipped_rows"] == 1 and t["banded"]  # the product that is not in Revenue Cloud
+    assert t["matched"] == ["Employee_Count__c -> EmployeeCount (same name in the pricing context)"]
+    assert t["inputs"] == ["MinEmployees GreaterOrEqual EmployeeCount", "Product Equals Product",
+                           "MinEmployeesBelow LessThan EmployeeCount"]
+    rows = list(csv.DictReader((work / "pricing" / "CPQ2RCA_Lookup_1.csv").open()))
+    core = sorted((int(x["MinEmployees"]), int(float(x["MinEmployeesBelow"])), x["Discount"]) for x in rows
+                  if x["Product"] != rows[-1]["Product"] or len({y["Product"] for y in rows}) == 1)
+    assert (0, 500, "5") in core and (500, 1000, "10") in core and (1000, int(pricing_load.OPEN_TOP), "15") in core
+    assert {x["AdjustmentType"] for x in rows} == {"Percentage"} and {x["AdjustmentValue"] for x in rows} == {"0"}
+    body = json.loads((org / f"_es_{r['created']['id']}.json").read_text())
+    v = body["versions"][0]
+    pam = next(s for s in v["steps"] if s.get("actionType") == "PriceAdjustmentMatrix")
+    ps = {p["name"]: p for p in pam["customElement"]["parameters"]}
+    assert ps["LookUpId"]["value"] == t["id"] and ps["Discount"]["value"] == "ItemDiscountPercentage"
+    assert ps["MinEmployees"]["value"] == "EmployeeCount" and ps["Product"]["value"] == "Product"
+    assert ps["AdjustmentTypeField"]["value"] in {x["name"] for x in v["variables"]}
+    flt = next(s for s in v["steps"] if s.get("parentStep") == pam["parentStep"] and s["stepType"] == "AdvancedListFilter")
+    assert flt["advancedCondition"]["conditionLogic"] == "1 OR 2"
+    maps = json.loads((org / "PricingRecipeTableMapping.json").read_text())
+    assert [m["PricingComponentType"] for m in maps] == ["PriceAdjustmentMatrix"]
+    rb = pricing_load.rollback(conn, work)
+    assert rb["errors"] == [] and rb["deleted"]["DecisionTable"] == 1
+    assert json.loads((org / "PricingRecipeTableMapping.json").read_text()) == []
+    assert json.loads((org / "_decision_tables.json").read_text()) == []

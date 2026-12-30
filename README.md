@@ -320,6 +320,15 @@ cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
   `ItemDiscountPercentage`, ...); custom fields need an entry in `runs/<run>/pricing/tag_map.json`, e.g.
   `{"Employee_Count__c": "EmployeeCount"}`. Rules with lookups, summary variables or unmapped fields are reported
   as manual with the reason. Rollback deletes the copy.
+- **Lookup price rules -> decision tables:** a rule that reads a CPQ lookup object (e.g. `SBQQ__LookupData__c`)
+  and sets the line discount becomes a CSV decision table `CPQ2RCA_Lookup_<n>` (rows from the extract, CPQ product
+  ids converted to the loaded Revenue Cloud products, rows for products not loaded are skipped), uploaded into
+  version 1, activated and registered on the active pricing recipe as a Price Adjustment Matrix table. The copy gets
+  a list group with the rule's conditions and a Price Adjustment Matrix step that writes the row's value to the
+  line discount (zero price adjustment, like CPQ setting the field). Minimum-only tiers ("employees >= Min") match
+  every lower tier, so each row also gets the next tier as an upper bound: the highest tier reached wins. Tested
+  fields with no tag mapping are matched to a pricing-context tag of the same name (`Employee_Count__c` ->
+  `EmployeeCount`) and reported. Rollback removes the tables, their recipe mappings and the uploaded files.
 - **Test price:** `cpq2rca pricing test --target ...` (workflow `pricing_action=test`) prices sample lines (one
   per added rule, 12- and 36-month terms) through the org's procedure and the copy with Salesforce headless pricing,
   and checks each line against the discount the CPQ formula gives. Salesforce prices only with an active procedure,
