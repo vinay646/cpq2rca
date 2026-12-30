@@ -377,3 +377,18 @@ def test_context_apply_adds_the_field_attribute_tag_and_bindings(work):
     assert t["id"] and any(c.endswith("Employee_Count__c (SalesTransactionItem)") for c in t["inputs"])
     rb = pricing_load.rollback(conn, work)
     assert rb["errors"] == [] and rb["context_kept"]  # kept: Salesforce blocks deleting from an active context
+
+
+def test_rollback_keeps_the_copy_when_revenue_settings_cannot_be_read(work, monkeypatch):
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    add_live_like_rule(work)
+    catalog_load.apply(conn, Dataset(work), work)
+    pricing_load.apply(conn, Dataset(work), work)
+    monkeypatch.setattr(pricing_load, "_browser_ok", lambda c: True)
+    monkeypatch.setattr(pricing_load, "revenue_settings",
+                        lambda c, d, to: {"errors": ["Revenue Settings did not open"], "before": None})
+    rb = pricing_load.rollback(conn, work)
+    assert rb["deleted"] == {} and "not deleted" in rb["errors"][0]["error"]
+    assert any(p["ours"] for p in pricing_load.procedures(conn))  # the copy is still there
+    assert conn.query_all("PriceAdjustmentTier", ["Id"])  # and nothing else was touched

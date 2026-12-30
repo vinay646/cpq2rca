@@ -426,6 +426,28 @@ def apply(conn, ds, run_dir: Path, target_label: str = "") -> dict:
 def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
     """Delete tiers on products the tool created, and schedules the tool created once empty."""
     deleted, errors = defaultdict(int), []
+    if hasattr(conn, "session_for_browser") and not _browser_ok(conn):
+        return {"action": "rollback", "at": _now(), "target": target_label, "deleted": {}, "errors": [
+            {"object": "RevenueSettings", "error": "Playwright with Chromium is needed to check which procedure "
+             "quotes use before deleting the copy; nothing was changed"}]}
+    if hasattr(conn, "rest") and _browser_ok(conn):
+        # quotes must not be left on a procedure that is about to be deleted
+        rs_ = revenue_settings(conn, run_dir, None)
+        if rs_["errors"] or not rs_.get("before"):
+            # unknown which procedure quotes use: deleting the copy could leave quotes with none
+            errors.append({"object": "RevenueSettings", "error": "could not read which procedure quotes use, so the "
+                           f"copy was not deleted: {rs_['errors']}"})
+            return {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted),
+                    "errors": errors}
+        if rs_["before"] == rs_.get("copy"):
+            back = revenue_settings(conn, run_dir, "base")
+            if back["errors"] or back.get("after") != back.get("base"):
+                errors.append({"object": "RevenueSettings", "error": "quotes still use the copy; it was not "
+                               f"deleted: {back['errors']}"})
+                result = {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted),
+                          "errors": errors}
+                return result
+            deleted["RevenueSettings (switched back)"] += 1
     tiers = _q(conn, "PriceAdjustmentTier", ["Id", "Product2Id", "PriceAdjustmentScheduleId"])
     if tiers is not None:
         prods = {p["Id"] for p in _q(conn, "Product2", ["Id", "ExternalId"]) or []
@@ -450,18 +472,6 @@ def rollback(conn, run_dir: Path, target_label: str = "") -> dict:
                 ok, msg = conn.invoke_action("refreshDecisionTable", {"DecisionTableApiName": t})
                 if not ok:
                     errors.append({"object": "DecisionTable", "id": t, "error": msg})
-    if hasattr(conn, "rest") and _browser_ok(conn):
-        # quotes must not be left on a procedure that is about to be deleted
-        rs_ = revenue_settings(conn, run_dir, None)
-        if rs_.get("before") and rs_["before"] == rs_.get("copy"):
-            back = revenue_settings(conn, run_dir, "base")
-            if back["errors"] or back.get("after") != back.get("base"):
-                errors.append({"object": "RevenueSettings", "error": "quotes still use the copy; it was not "
-                               f"deleted: {back['errors']}"})
-                result = {"action": "rollback", "at": _now(), "target": target_label, "deleted": dict(deleted),
-                          "errors": errors}
-                return result
-            deleted["RevenueSettings (switched back)"] += 1
     if hasattr(conn, "rest"):
         pr = rollback_procedure(conn, run_dir)
         if pr["deleted"]:

@@ -45,14 +45,23 @@ def _where(page) -> str:
 
 
 def _open(page, instance: str, token: str, timeout: int = 90) -> None:
+    def arrived(wait):
+        end = time.time() + wait
+        while time.time() < end:  # frontdoor lands, then Setup reloads on its own domain a few seconds later
+            if "/lightning/setup/RevenueSettings" in page.url and _ready(page) and page.get_by_text(STEP).count():
+                return True
+            time.sleep(1)
+        return False
+
     page.goto(f"{instance}/secur/frontdoor.jsp?sid={quote(token)}&retURL={quote(PAGE)}", wait_until="load")
-    end = time.time() + timeout
-    while time.time() < end:  # frontdoor lands, then Setup reloads on its own domain a few seconds later
-        if "/lightning/setup/RevenueSettings" in page.url and _ready(page) and page.get_by_text(STEP).count():
-            break
-        time.sleep(1)
-    else:
-        raise SettingsError("Revenue Settings did not open; nothing was changed (" + _where(page) + ")")
+    if not arrived(timeout // 2):
+        # the login hand-off can stall on a file-domain page (/secur/contentDoor); the session cookie is set by
+        # then, so go to the page directly
+        first = _where(page)
+        page.goto(f"{instance}{PAGE}", wait_until="load")
+        if not arrived(timeout):
+            raise SettingsError(f"Revenue Settings did not open; nothing was changed (first: {first}; then: "
+                                f"{_where(page)})")
     time.sleep(3)
     for name in ("Dismiss", "Got It", "Close"):  # in-app prompts that mask the page
         b = page.get_by_role("button", name=name, exact=True)
