@@ -118,7 +118,7 @@ def main(argv=None):
     p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
                                        "(plan / apply / rollback / inspect)")
     p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate",
-                                      "use-copy", "use-original", "settings", "check-revision"])
+                                      "use-copy", "use-original", "settings", "check-revision", "probe-revision"])
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
@@ -207,6 +207,15 @@ def main(argv=None):
                 print(f"  context node {node}: {len(attrs)} tags: {', '.join(attrs)[:1500]}")
             if r.get("context"):
                 print(f"  context keys: {r['context']['keys']}")
+            for e in r["errors"]:
+                print(f"  error: {e}")
+            return
+        if args.action == "probe-revision":
+            r = pricing_load.revision_probe(make_connector(args.target), out)
+            print(f"Revision probe: accepted {r.get('accepted')} kept {r.get('kept')} reordered {r.get('reordered')} "
+                  f"deleted {r.get('deleted')} errors {len(r['errors'])}")
+            if r.get("error"):
+                print(f"  error: {r['error']}")
             for e in r["errors"]:
                 print(f"  error: {e}")
             return

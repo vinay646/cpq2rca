@@ -303,3 +303,12 @@ def test_revision_check_reports_dropped_parameters(work):
     assert r["errors"] == [] and r["steps"]
     s = r["steps"][0]
     assert s["in_copy"] and "ValidStartDate" in s["missing_in_copy"]  # the practice org refuses it as the live one did
+
+
+def test_revision_probe_leaves_nothing_behind(work):
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    before = {p["ApiName"] for p in pricing_load.procedures(conn)}
+    r = pricing_load.revision_probe(conn, work)
+    assert r["reordered"] and r["accepted"] is False and "ValidStartDate" in r["error"]  # practice org refuses
+    assert {p["ApiName"] for p in pricing_load.procedures(conn)} == before
