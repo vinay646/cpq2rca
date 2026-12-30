@@ -140,7 +140,10 @@ def test_migration_steps_page(run_dir, tmp_path):
     assert st["connect"] == steps.DONE and st["catalog"] == steps.NEXT and st["rules"] == steps.LOCKED
     main(["catalog", "apply", "--out", str(runs / "demo"), "--target", f"folder:{t}"])
     st = {x["key"]: x["status"] for x in steps.steps(runs / "demo", r)}
-    assert st["catalog"] == steps.DONE and st["rules"] == steps.NEXT and st["pricing"] == steps.NEXT
+    assert st["catalog"] == steps.ATTENTION and st["rules"] == steps.NEXT and st["pricing"] == steps.NEXT  # not verified
+    main(["verify", "catalog", "--out", str(runs / "demo"), "--target", f"folder:{t}"])
+    st = {x["key"]: x["status"] for x in steps.steps(runs / "demo", r)}
+    assert st["catalog"] == steps.DONE
     c = webapp.create_app(runs).test_client()
     page = c.get("/run/demo/steps").get_data(as_text=True)
     assert "DO THIS NEXT" in page and "Step 1: Review the CPQ assessment" in page and "2 of 10 done" in page
@@ -187,10 +190,35 @@ def test_click_through_steps_in_the_web_app(run_dir, tmp_path):
     assert j["status"] == "done", j
     prods = json.loads((runs / "demo" / "practice_org" / "Product2.json").read_text())
     assert len(prods) > 10 and all(p["ExternalId"].startswith("cpq2rca:") for p in prods)
-    assert "Done" in c.get("/run/demo/steps").get_data(as_text=True)
+    assert "Not verified yet" in c.get("/run/demo/steps").get_data(as_text=True)
+    j = act("catalog_verify")
+    assert j["status"] == "done" and "All checks passed" in j["log"][0], j
+    page = c.get("/run/demo/steps").get_data(as_text=True)
+    assert "Verified: all" in page and "Verify_Catalog.xlsx" in page
+    assert c.get("/run/demo/download/catalog/Verify_Catalog.xlsx").status_code == 200
     assert act("rules_plan")["status"] == "done"
     j = act("rules_apply", confirm="yes")
     assert j["status"] == "done" and "'Active models': 2" in j["log"][0], j
+    assert "All checks passed" in act("rules_verify")["log"][0]
+    org = runs / "demo" / "practice_org"  # break the org: verify must catch each change
+    pbe = json.loads((org / "PricebookEntry.json").read_text())
+    pbe[0]["UnitPrice"] = float(pbe[0]["UnitPrice"]) + 1
+    (org / "PricebookEntry.json").write_text(json.dumps(pbe))
+    prc = json.loads((org / "ProductRelatedComponent.json").read_text())
+    (org / "ProductRelatedComponent.json").write_text(json.dumps(prc[1:]))
+    ver_text = (org / "ExpressionSetVersion.json").read_text()
+    (org / "ExpressionSetVersion.json").write_text(json.dumps([dict(v, IsActive=False) for v in json.loads(ver_text)]))
+    j = act("catalog_verify")
+    assert "2 check(s) failed" in j["log"][0] or "check(s) failed" in j["log"][0], j
+    failed = [x for x in json.loads((runs / "demo" / "catalog" / "verify.json").read_text())["checks"] if x["ok"] is False]
+    assert {x["check"] for x in failed} == {"Standard price", "Option in the bundle"}, failed
+    assert "Needs attention" in c.get("/run/demo/steps").get_data(as_text=True)
+    j = act("rules_verify")
+    failed = [x for x in json.loads((runs / "demo" / "rules" / "verify.json").read_text())["checks"] if x["ok"] is False]
+    assert {x["check"] for x in failed} == {"Active"} and len(failed) == 2, failed
+    (org / "PricebookEntry.json").write_text(json.dumps(pbe[:0] + [dict(pbe[0], UnitPrice=pbe[0]["UnitPrice"] - 1)] + pbe[1:]))
+    (org / "ProductRelatedComponent.json").write_text(json.dumps(prc))
+    (org / "ExpressionSetVersion.json").write_text(ver_text)
     assert len([x for x in json.loads((runs / "demo" / "practice_org" / "ExpressionSet.json").read_text())
                 if x.get("UsageType") == "Constraint"]) == 2
     assert act("pricing_plan")["status"] == "done"

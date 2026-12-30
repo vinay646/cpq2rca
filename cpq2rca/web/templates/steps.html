@@ -48,8 +48,8 @@ Rollback deletes only what this tool created.</p></div>
 {% if write %}<input type="hidden" name="confirm" value="">{% endif %}
 <button {{ 'disabled' if busy }} class="{{ 'warnbtn' if write }}">{{ label }}</button></form>{% endmacro %}
 {% if st.key == 'connect' %}{{ btn('resolve', 'Check the org' if st.status != 'Done' else 'Check again') }}{% endif %}
-{% if st.key == 'catalog' %}{{ btn('catalog_plan', 'Plan (read-only)') }} {{ btn('catalog_apply', 'Create in Revenue Cloud', True) }} {{ btn('catalog_rollback', 'Roll back', True) }}{% endif %}
-{% if st.key == 'rules' %}{{ btn('rules_plan', 'Translate (read-only)') }} {{ btn('rules_apply', 'Create in Revenue Cloud', True) }} {{ btn('rules_rollback', 'Roll back', True) }}{% endif %}
+{% if st.key == 'catalog' %}{{ btn('catalog_plan', 'Plan (read-only)') }} {{ btn('catalog_apply', 'Create in Revenue Cloud', True) }} {{ btn('catalog_verify', 'Verify against CPQ (read-only)') }} {{ btn('catalog_rollback', 'Roll back', True) }}{% endif %}
+{% if st.key == 'rules' %}{{ btn('rules_plan', 'Translate (read-only)') }} {{ btn('rules_apply', 'Create in Revenue Cloud', True) }} {{ btn('rules_verify', 'Verify against CPQ (read-only)') }} {{ btn('rules_rollback', 'Roll back', True) }}{% endif %}
 {% if st.key == 'pricing' %}
 <div class="btnrow"><span class="small muted">Build</span> {{ btn('pricing_plan', 'Plan (read-only)') }} {{ btn('pricing_apply', 'Create tiers, context fields + procedure copy', True) }} {{ btn('pricing_test', 'Test prices', True) }} {{ btn('pricing_rollback', 'Roll back', True, 'Quotes are switched back to the org procedure first.') }}</div>
 <div class="btnrow"><span class="small muted">Go live</span> {{ btn('pricing_activate', 'Activate the copy', True) }} {{ btn('pricing_use_copy', 'Use the copy for quotes', True, 'Every quote in the org will be priced by the copy.') }} {{ btn('pricing_use_original', 'Use the original for quotes', True) }} {{ btn('pricing_deactivate', 'Deactivate the copy', True, 'Switch quotes to the original first, or they cannot be priced.') }}</div>
