@@ -1756,20 +1756,21 @@ def revision_probe(conn, run_dir: Path) -> dict:
 
 # ------------------------------------------------------------------ context definition check (read-only)
 CTX_OBJECTS = {  # object -> fields wanted (those the org does not have are left out and reported)
-    "ContextMapping": ["Id", "Name", "DeveloperName", "ContextDefinitionVersionId", "IsDefault"],
-    "ContextNodeMapping": ["Id", "ContextMappingId", "ContextNodeId", "SObjectName", "Object", "MappedObject"],
+    "ContextMapping": ["Id", "Title", "ContextDefinitionVersionId", "IsDefault"],
+    "ContextNodeMapping": ["Id", "ContextMappingId", "ContextNodeId", "Object"],
     "ContextAttributeMapping": ["Id", "ContextNodeMappingId", "ContextAttributeId", "ContextInputAttributeName"],
-    "ContextAttrHydrationDetail": ["Id", "ContextAttributeMappingId", "QueryAttribute", "ObjectName"],
-    "ContextNode": ["Id", "Name", "DeveloperName", "ContextDefinitionVersionId", "Title"],
-    "ContextAttribute": ["Id", "Name", "DeveloperName", "ContextNodeId", "DataType", "FieldType"],
-    "ContextTag": ["Id", "Name", "DeveloperName", "ContextAttributeId"],
+    "ContextAttrHydrationDetail": ["Id", "ContextAttributeMappingId", "QueryAttribute", "ObjectName",
+                                   "ParentHydrationDetailId"],
+    "ContextNode": ["Id", "Title", "ContextDefinitionVersionId"],
+    "ContextAttribute": ["Id", "Title", "ContextNodeId", "DataType", "FieldType"],
+    "ContextTag": ["Id", "Title", "ContextAttributeId"],
 }
 OBJ_KIND = {"quote": "Quote", "sbqq__quote__c": "Quote", "quote line": "QuoteLineItem",
             "sbqq__quoteline__c": "QuoteLineItem"}
 
 
 def _nm(r: dict) -> str:
-    return r.get("DeveloperName") or r.get("Name") or ""
+    return r.get("Title") or r.get("DeveloperName") or r.get("Name") or ""
 
 
 def rule_fields(ds, run_dir: Path) -> list[dict]:
@@ -1854,17 +1855,26 @@ def context_check(conn, ds, run_dir: Path) -> dict:
     tag_attr = {tg: aid for aid, ts in tags_by_attr.items() for tg in ts}
     nmaps = {m["Id"]: m for m in rows["ContextNodeMapping"] if qmap and m.get("ContextMappingId") == qmap["Id"]}
     hyd = defaultdict(list)
+    hyd_by_id = {h["Id"]: h for h in rows["ContextAttrHydrationDetail"]}
     for h in rows["ContextAttrHydrationDetail"]:
         hyd[h.get("ContextAttributeMappingId")].append(h)
+
+    def chain(h):  # parent hops first: Quote.AccountId > Account.NumberOfEmployees
+        out_, seen_ = [], set()
+        while h and h["Id"] not in seen_:
+            seen_.add(h["Id"])
+            out_.insert(0, f"{h.get('ObjectName') or '?'}.{h.get('QueryAttribute')}")
+            h = hyd_by_id.get(h.get("ParentHydrationDetailId"))
+        return " > ".join(out_)
     bound = {}  # attribute id -> "Object.Field"
     for am in rows["ContextAttributeMapping"]:
         nm_ = nmaps.get(am.get("ContextNodeMappingId"))
         if not nm_:
             continue
-        sobj = nm_.get("SObjectName") or nm_.get("Object") or nm_.get("MappedObject") or "?"
+        sobj = nm_.get("Object") or "?"
         hs = hyd.get(am["Id"]) or []
-        bound[am.get("ContextAttributeId")] = ", ".join(
-            f"{h.get('ObjectName') or sobj}.{h.get('QueryAttribute')}" for h in hs) or f"{sobj} (no field)"
+        leaves = [h for h in hs if not any(x.get("ParentHydrationDetailId") == h["Id"] for x in hs)]
+        bound[am.get("ContextAttributeId")] = ", ".join(chain(h) for h in leaves) or f"{sobj} (no field)"
     res["counts"] = {"nodes": len(our_nodes), "attributes": len(attrs), "tags": len(tag_attr),
                      "quote_node_mappings": len(nmaps), "bound_attributes": len(bound),
                      "versions": len(vers)}
