@@ -1372,6 +1372,20 @@ def _tooling_dt(conn, dt_id):
     return conn.rest("GET", f"tooling/sobjects/DecisionTable/{dt_id}") or {}
 
 
+def _set_table_status(conn, dt: str, status: str) -> None:
+    """Versioned CSV tables change status on their file-import version; on older API versions (no versions)
+    the table's own Metadata status is set (a full-Metadata PATCH)."""
+    try:
+        conn.rest("PATCH", f"{DT_PATH}/definitions/{dt}/versions/1", {"versionStatus": status})
+        return
+    except RuntimeError as e:
+        if "404" not in str(e) and "NOT_FOUND" not in str(e):
+            raise
+    md = dict(_tooling_dt(conn, dt).get("Metadata") or {})
+    md["status"] = status
+    conn.rest("PATCH", f"tooling/sobjects/DecisionTable/{dt}", {"Metadata": md})
+
+
 def _wait(fn, ok, timeout=180, step=4):
     import time
     end, last = time.time() + timeout, None
@@ -1413,7 +1427,7 @@ def create_table(conn, spec: dict, recipe_id: str | None) -> dict:
         if st != "Completed":
             raise RuntimeError(f"row upload ended {st} (rows the table could not read are dropped silently)")
         out["done"].append("rows loaded")
-        conn.rest("PATCH", f"{DT_PATH}/definitions/{dt}/versions/1", {"versionStatus": "Active"})
+        _set_table_status(conn, dt, "Active")
         rec = _wait(lambda: _tooling_dt(conn, dt), lambda x: (x.get("Status") or (x.get("Metadata") or {})
                                                                .get("status")) == "Active")
         out["status"] = rec.get("Status") or (rec.get("Metadata") or {}).get("status")
@@ -1486,10 +1500,9 @@ def rollback_tables(conn) -> dict:
             conn.delete([m["Id"] for m in maps])
     for r in recs:
         try:
-            try:
-                conn.rest("PATCH", f"{DT_PATH}/definitions/{r['Id']}/versions/1", {"versionStatus": "Inactive"})
-            except RuntimeError:
-                pass  # a Draft table has nothing to deactivate
+            if (_tooling_dt(conn, r["Id"]).get("Metadata") or {}).get("status") in ("Active",
+                                                                                   "ActivationInProgress"):
+                _set_table_status(conn, r["Id"], "Inactive")
             conn.rest("DELETE", f"tooling/sobjects/DecisionTable/{r['Id']}")
             deleted += 1
         except RuntimeError as e:
