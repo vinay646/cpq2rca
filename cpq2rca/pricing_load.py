@@ -1668,7 +1668,7 @@ def revision_check(conn, run_dir: Path) -> dict:
             "base_params": {k: f"{p.get('type')}:{p.get('value')}" for k, p in bp.items()},
             "missing_in_copy": sorted(set(bp) - set(cp)),
             "changed_in_copy": sorted(k for k in set(bp) & set(cp) if bp[k].get("value") != cp[k].get("value")),
-            "lookup": {"id_set": bool(lid), "name": (bp.get("LookUpApiName") or {}).get("value"),
+            "lookup": {"id": lid, "id_set": bool(lid), "name": (bp.get("LookUpApiName") or {}).get("value"),
                        "found": bool(table), "status": table.get("Status"), "source": table.get("SourceObject"),
                        "inputs": [f"{x.get('FieldName')}({x.get('Operator') or ''}"
                                   f"{', required' if x.get('IsRequired') else ''})"
@@ -1678,6 +1678,18 @@ def revision_check(conn, run_dir: Path) -> dict:
     for model in ("PriceRevisionPolicy", "IndexRate"):
         rows = _q(conn, model, ["Id"])
         res[f"{model}_rows"] = None if rows is None else len(rows)
+    try:  # which tables the pricing recipes register (the org resolves lookup columns through them)
+        recs = conn.rest("GET", "tooling/query?q=" + quote("SELECT Id, DeveloperName, IsActive FROM PricingRecipe"))
+        maps = conn.rest("GET", "query?q=" + quote("SELECT PricingRecipeId, LookupTableId, PricingComponentType "
+                                                   "FROM PricingRecipeTableMapping"))
+        active = {r["Id"][:15] for r in (recs or {}).get("records", []) if r.get("IsActive")}
+        lids = {(s["lookup"].get("id") or "")[:15] for s in res["steps"]}
+        res["recipe_mappings"] = [{"type": m.get("PricingComponentType"), "active_recipe":
+                                   (m.get("PricingRecipeId") or "")[:15] in active,
+                                   "is_revision_table": (m.get("LookupTableId") or "")[:15] in lids}
+                                  for m in (maps or {}).get("records", [])]
+    except RuntimeError as e:
+        res["errors"].append(f"recipes: {e}"[:300])
     out = Path(run_dir) / "pricing"
     out.mkdir(parents=True, exist_ok=True)
     (out / "revision_check.json").write_text(json.dumps(res, indent=1))

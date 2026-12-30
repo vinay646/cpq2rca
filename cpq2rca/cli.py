@@ -229,6 +229,8 @@ def main(argv=None):
                 print(f"  rev lookup: {s['lookup']}")
                 print(f"  rev params: {s['base_params']}")
                 print(f"  rev group: {s['group']} {s['group_condition']}")
+            for m in r.get("recipe_mappings") or []:
+                print(f"  rev mapping: {m}")
             for e in r["errors"]:
                 print(f"  error: {e}")
             return
