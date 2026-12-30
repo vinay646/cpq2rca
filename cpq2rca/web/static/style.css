@@ -84,3 +84,11 @@ li.step.focus{border:2px solid var(--navy);box-shadow:0 2px 8px rgba(20,66,115,.
 .flowbar{margin-top:28px;padding:12px 16px;background:#fff;border:1px solid var(--line);border-radius:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .flowbar a.cur{font-weight:700;text-decoration:underline}.flowbar .btn{margin-left:auto}
 h2.phase{margin:22px 0 2px}
+/* guide */
+nav a.guide { font-weight: 600; }
+.guide-toc ol { columns: 2; margin: .4rem 0 0; }
+.guide-part h2 { margin-top: 0; }
+.guide-steps li { margin: .35rem 0; line-height: 1.45; }
+.guide-shot { max-width: 100%; border: 1px solid #d5dbe3; border-radius: 6px; margin-top: .6rem; }
+.tip { background: #f3f7fc; border-left: 3px solid #2a7ab8; padding: .4rem .6rem; }
+.guide-steps code, .tip code { background: #eef2f7; padding: .05rem .35rem; border-radius: 4px; font-weight: 600; }

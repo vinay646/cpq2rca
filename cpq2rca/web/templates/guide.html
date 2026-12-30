@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block title %}Guide{% endblock %}{% block body %}
+<h1>Step-by-step guide</h1>
+<div class="sub">How to migrate the configuration from Salesforce CPQ to Revenue Cloud with this tool. Work through the
+parts in order. <a href="{{ url_for('guide_docx') }}">Download as Word</a></div>
+<div class="card guide-toc"><b>Contents</b><ol>{% for p in parts %}<li><a href="#{{ p.id }}">{{ p.title }}</a></li>{% endfor %}</ol></div>
+{% for p in parts %}<section class="card guide-part" id="{{ p.id }}">
+<h2>{{ p.title }}</h2>
+{% if p.intro %}<p>{{ p.intro }}</p>{% endif %}
+<ol class="guide-steps">{% for s in p.steps %}<li>{{ fmt(s) }}</li>{% endfor %}</ol>
+{% for tip in p.tips or [] %}<p class="small tip"><b>Tip:</b> {{ fmt(tip) }}</p>{% endfor %}
+{% if p.image %}<img class="guide-shot" src="{{ url_for('static', filename='guide/' ~ p.image) }}" alt="{{ p.title }} screen" loading="lazy">{% endif %}
+<p class="small"><a href="#top">Back to contents</a></p>
+</section>{% endfor %}
+{% endblock %}

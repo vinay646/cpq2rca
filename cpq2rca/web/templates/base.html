@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}CPQ to RCA Migration{% endblock %} | {{ company }}</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head><body>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head><body><a id="top"></a>
 <header><a href="{{ url_for('home') }}"><img src="{{ url_for('logo') }}" alt="{{ company }}"></a>
 <span class="t">CPQ to RCA Migration Tool</span>
 {% if name is defined %}<nav>
@@ -12,8 +12,8 @@
 <a href="{{ url_for('mapping_page', name=name) }}">Mapping</a>
 <a href="{{ url_for('approvals_page', name=name) }}">Approvals &amp; docs</a>
 <a href="{{ url_for('cutover', name=name) }}">Cut-over</a>
-<a href="{{ url_for('home') }}">All runs</a>{% if is_admin %} <a href="{{ url_for('orgs_page') }}">Connect orgs</a>{% endif %}</nav>
-{% elif is_admin %}<nav><a href="{{ url_for('home') }}">All runs</a> <a href="{{ url_for('orgs_page') }}">Connect orgs</a></nav>{% endif %}
+<a href="{{ url_for('home') }}">All runs</a>{% if is_admin %} <a href="{{ url_for('orgs_page') }}">Connect orgs</a>{% endif %} <a href="{{ url_for('guide') }}" class="guide">Guide</a></nav>
+{% else %}<nav>{% if is_admin %}<a href="{{ url_for('home') }}">All runs</a> <a href="{{ url_for('orgs_page') }}">Connect orgs</a> {% endif %}<a href="{{ url_for('guide') }}" class="guide">Guide</a></nav>{% endif %}
 {% if tester_mode %}<div class="who">
 {% if viewer %}<span class="small">Connected: <b>{{ viewer.display_name or viewer.username or viewer.org_id }}</b>{% if viewer.username %} ({{ viewer.username }}){% endif %}</span>
 <form method="post" action="{{ url_for('disconnect') }}" class="inline"><button class="link">Disconnect</button></form>{% endif %}
