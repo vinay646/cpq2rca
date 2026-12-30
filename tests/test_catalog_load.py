@@ -259,3 +259,54 @@ def test_products_get_a_catalog_and_category(run_dir, tmp_path):
     assert rb["errors"] == []
     for o in ("ProductCatalog", "ProductCategory", "ProductCategoryProduct", "Product2"):
         assert load(o) == [], o
+
+
+def test_resume_a_load_that_stopped_part_way(run_dir, tmp_path):
+    """A load that failed half-way leaves products without prices, options, components or category links.
+    The next Create adds only what is missing (no duplicates, the catalog is reused) and verify then passes."""
+    import shutil as sh
+
+    from cpq2rca import verify
+
+    work = tmp_path / "w"
+    sh.copytree(run_dir, work)
+    sh.rmtree(work / "catalog", ignore_errors=True)
+    org = practice_org.create(work)
+
+    class Broken(FolderConnector):  # the connection drops after the products and selling-model options
+        def create(self, sobject, records):
+            if sobject in ("PricebookEntry", "ProductComponentGroup", "ProductRelatedComponent",
+                           "ProductCategoryProduct"):
+                return [{"success": False, "errors": [{"statusCode": "UNAVAILABLE", "message": "timeout"}]}
+                        for _ in records]
+            return super().create(sobject, records)
+
+    first = catalog_load.apply(Broken(org), Dataset(work), work)
+    assert first["errors"] and first["created"]["Product2"] > 0
+    load = lambda o: json.loads((org / f"{o}.json").read_text())  # noqa: E731
+    assert load("PricebookEntry") == [] or all(e["Product2Id"] not in {p["Id"] for p in load("Product2")}
+                                                for e in load("PricebookEntry"))
+    conn = FolderConnector(org)
+    p = catalog_load.plan(Dataset(work), catalog_load.read_target(conn))
+    assert p["counts"]["Product2"] == 0 and p["counts"]["ProductCatalog"] == 0  # nothing duplicated
+    assert p["counts"]["PricebookEntry"] > 0 and p["counts"]["ProductRelatedComponent"] > 0
+    assert p["counts"]["ProductSellingModelOption"] == 0  # those were created the first time
+    assert any(r["action"] == "Resume" and "price" in r["detail"] for r in p["products"])
+    second = catalog_load.apply(conn, Dataset(work), work)
+    assert second["errors"] == [] and not second["stopped"], second
+    assert second["resumed"] > 0 and second["products_loaded"] == len(load("Product2"))
+    from cpq2rca import steps as steps_mod
+    from cpq2rca import target as target_mod
+    from cpq2rca.pipeline import analyse
+    a = analyse(work)
+    target_mod.check(conn, work)
+    st = next(x for x in steps_mod.steps(work, a) if x["key"] == "catalog")
+    assert "left unfinished" in st["summary"] and "Not verified yet" in st["summary"], st
+    prods = {x["Id"] for x in load("Product2")}
+    assert {e["Product2Id"] for e in load("PricebookEntry")} >= prods
+    assert len(load("ProductCatalog")) == 1 and {x["ProductId"] for x in load("ProductCategoryProduct")} == prods
+    v = verify.catalog(conn, Dataset(work), work)
+    assert v["summary"]["failed"] == 0 and not v["errors"], [c for c in v["checks"] if c["ok"] is False][:3]
+    assert next(x for x in steps_mod.steps(work, a) if x["key"] == "catalog")["status"] == "Done"
+    third = catalog_load.plan(Dataset(work), catalog_load.read_target(conn))  # complete: nothing left to add
+    assert sum(third["counts"].values()) == 0 and not any(r["action"] == "Resume" for r in third["products"])
