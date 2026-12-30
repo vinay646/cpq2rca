@@ -1,9 +1,11 @@
 {% extends "base.html" %}{% block title %}Pricing{% endblock %}{% block body %}
 <h1>Pricing &rarr; Revenue Cloud pricing</h1>
-<div class="sub">Discount schedules are created as price adjustment tiers. Price rules that set a line discount or
-price are added to an <b>inactive copy</b> of the org's active pricing procedure (CPQ2RCA_PricingProcedure); the
-original is never changed. Simulate the copy, then activate it when you are ready. Custom CPQ fields need a pricing
-tag: map them in <code>pricing/tag_map.json</code>. <a href="{{ url_for('steps_page', name=name) }}">Back to Migration steps</a></div>
+<div class="sub">Discount schedules become price adjustment tiers. Custom CPQ fields the price rules read are added
+to Revenue Cloud (same level as in CPQ) and to the pricing context. Price rules that set a line discount or price are
+added to a <b>copy</b> of the org's pricing procedure (CPQ2RCA_PricingProcedure), lookup rules as decision tables; the
+original is never changed. Then: test prices, activate the copy, and point quotes at it in Revenue Settings.
+<a href="{{ url_for('steps_page', name=name) }}">Back to Migration steps</a></div>
+{% if stages and last and last.action == 'apply' %}<ol class="stages">{% for g in stages.list %}<li class="{{ 'done' if g.done else '' }}"><span>{% if g.done %}&#10003;{% else %}{{ loop.index }}{% endif %}</span> <b>{{ g.label }}</b><div class="small muted">{{ g.note }}</div></li>{% endfor %}</ol>{% endif %}
 <div class="grid"><div class="card kpi"><div class="l">Discount schedules</div><div class="v">{{ tr.counts.schedules }}</div></div>
 <div class="card kpi"><div class="l">Tier records</div><div class="v">{{ tr.counts.tiers }}</div></div>
 {% for k, v in tr.counts.rules.items() %}<div class="card kpi"><div class="l">Price rules {{ k|lower }}</div><div class="v">{{ v }}</div></div>{% endfor %}
@@ -14,7 +16,45 @@ tag: map them in <code>pricing/tag_map.json</code>. <a href="{{ url_for('steps_p
 {% for a in last.procedure.added or [] %}<div>&#10003; {{ a.rule }}: <code>{{ a.formula }}</code></div>{% endfor %}
 {% for x in last.procedure.repairs or [] %}<div class="sev-Medium">Changed in the copy: {{ x }}</div>{% endfor %}
 {% for a in last.procedure.skipped or [] %}<div>&ndash; {{ a.rule }}: {{ a.reason }}</div>{% endfor %}</div>{% endif %}{% for m, how in (last.schedules or {}).items() %}<div class="small">{{ m }} tiers: {{ how }}</div>{% endfor %}{% else %}deleted {{ last.deleted }}{% endif %}
-{% for e in last.errors %}<div class="small sev-High">{{ e.source or e.object }}: {{ e.error }}</div>{% endfor %}</div>{% endif %}
+{% for e in last.errors %}<div class="small sev-High">{{ e.source or e.object }}: {{ e.error }}</div>{% endfor %}
+{% for x in last.context_kept or [] %}<div class="small muted">{{ x }}</div>{% endfor %}</div>{% endif %}
+
+{% if last and last.context and last.context.fields %}<h2>Custom fields in the pricing context</h2>
+<p class="small">Each custom CPQ field a price rule reads, created at the same level as in CPQ and bound in the
+quote and order mappings, so real quotes fill it. Access: permission set <b>CPQ2RCA_Migrated_Fields</b> (assign it to
+sales users) &middot; add the fields to the quote line editor so users can enter them. Kept by rollback (Salesforce
+blocks deleting from an active context).</p>
+<div class="tbl"><table><tr><th>CPQ field</th><th>Level</th><th>Revenue Cloud fields</th><th>Context tag</th><th>Used by</th><th>Note</th></tr>
+{% for x in last.context.fields %}<tr><td>{{ x.field }}</td><td>{{ 'Quote line' if x.level == 'line' else 'Quote' }}</td>
+<td class="small">{% for o in x.objects %}{{ o }}.{{ x.field }}<br>{% endfor %}</td><td><code>{{ x.tag }}</code> on {{ x.node }}</td>
+<td class="small">{{ x.rules|join(', ') }}</td><td class="small">{{ x.reason }}</td></tr>{% endfor %}
+{% for x in last.context.skipped or [] %}<tr><td>{{ x.field }}</td><td>-</td><td></td><td></td><td></td><td class="small">{{ x.reason }}</td></tr>{% endfor %}</table></div>{% endif %}
+
+{% if last and last.procedure and last.procedure.tables %}<h2>Lookup rules as decision tables</h2>
+<div class="tbl"><table><tr><th>Rule</th><th>Table</th><th>Rows</th><th>Inputs</th><th>Status</th></tr>
+{% for t in last.procedure.tables %}<tr><td>{{ t.rule }}</td><td><code>{{ t.api }}</code></td><td>{{ t.rows }}{% if t.skipped_rows %} ({{ t.skipped_rows }} skipped){% endif %}</td>
+<td class="small">{{ (t.inputs or [])|join('; ') }}</td><td class="small">{{ (t.done or [])|join(', ') }}{% if t.error %}<div class="sev-High">{{ t.error }}</div>{% endif %}</td></tr>{% endfor %}</table></div>{% endif %}
+
+{% if test %}<h2>Price test</h2>
+<p class="small">{{ test.at|nicedate }}: sample quotes priced through the org's own procedure and the copy; each line is checked
+against what CPQ would do.</p>
+<div class="tbl"><table><tr><th>Line</th><th>Quote</th><th>Rule</th><th>Case</th><th>Result</th></tr>
+{% for x in test.lines %}<tr><td>{{ x.line }}</td><td>{{ x.quote }}</td><td>{{ x.rule }}</td><td>{{ x.case }}</td>
+<td class="{{ '' if x.verdict.startswith('match') else 'sev-High' }}">{{ x.verdict }}</td></tr>{% endfor %}</table></div>
+{% for n in test.notes or [] %}<div class="small muted">{{ n }}</div>{% endfor %}{% for e in test.errors or [] %}<div class="small sev-High">{{ e }}</div>{% endfor %}{% endif %}
+
+{% if rs %}<div class="card"><b>Quotes are priced by:</b> {{ rs.after or 'unknown' }} <span class="small muted">(read {{ rs.at|nicedate }})</span>
+{% if rs.after and rs.after == rs.copy %}<span class="chip done">the copy</span>{% elif rs.after %}<span class="chip">the org's own procedure</span>{% endif %}
+{% for e in rs.errors or [] %}<div class="small sev-High">{{ e }}</div>{% endfor %}</div>{% endif %}
+
+{% if cc %}<h2>Pricing context check</h2><p class="small">{{ cc.at|nicedate }} &middot; context {{ cc.context }} used by {{ cc.procedure }}</p>
+<div class="tbl"><table><tr><th>CPQ field</th><th>Tag</th><th>How it was chosen</th><th>On the context</th><th>Filled on quotes from</th></tr>
+{% for x in cc.fields %}<tr><td>{{ x.cpq_field }}</td><td><code>{{ x.tag or '-' }}</code></td><td class="small">{{ x.how or 'no match' }}</td>
+<td>{{ x.node if x.on_context else 'no' }}</td><td class="small {{ '' if x.filled_from and 'no field' not in x.filled_from else 'sev-High' }}">{{ x.filled_from or 'nothing' }}</td></tr>{% endfor %}</table></div>{% endif %}
+
+{% if rev %}<h2>Renewal price increase step</h2>
+{% for s_ in rev.steps %}<div class="card small"><b>{{ s_.step }}</b>: {% if s_.missing_in_copy %}<span class="sev-Medium">missing in the copy: {{ s_.missing_in_copy|join(', ') }}</span> (the org refused them at create; Price Index policies need them){% else %}same as the original{% endif %}.
+Lookup table {{ s_.lookup.name }} ({{ s_.lookup.status }}); index rates in the org: {{ rev.IndexRate_rows }}.</div>{% endfor %}{% endif %}
 <h2>Discount schedules</h2>
 <div class="tbl"><table><tr><th>CPQ schedule</th><th>Revenue Cloud</th><th>Products</th><th>Tiers (inclusive bounds)</th><th>Notes</th></tr>
 {% for s in tr.schedules %}<tr><td>{{ s.name }}</td><td>{{ 'Tier Discount' if s.method == 'Slab' else 'Volume Discount' }} ({{ s.method }})</td>

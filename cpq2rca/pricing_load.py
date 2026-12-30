@@ -1090,7 +1090,7 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
     base = next((p for p in procs if not p["ours"] and p["active_version"]), None)
     if not copy or not base:
         res["errors"].append("no procedure copy (run pricing apply first) or no active base procedure")
-        return res
+        return _test_save(run_dir, res)
     tags = _tag_map(run_dir)
     try:
         d = conn.rest("GET", f"{ES_PATH}/{base['Id']}")
@@ -1101,7 +1101,7 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         tags = {**_custom_tags(ctx, ds), **tags}
     except RuntimeError as e:
         res["errors"].append(f"read context: {e}"[:500])
-        return res
+        return _test_save(run_dir, res)
     all_prods = _q(conn, "Product2", ["Id", "ProductCode", "ExternalId"]) or []
     ours = [p for p in all_prods if (p.get("ExternalId") or "").startswith(MARK)]
     prods = {p.get("ProductCode"): p for p in ours}
@@ -1213,10 +1213,10 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                 mt["expected_discount"] = ds_[-1]
     if not scenarios:
         res["errors"].append("no sample lines could be built")
-        return res
+        return _test_save(run_dir, res)
     if not mapping:
         res["errors"].append("QuoteEntitiesMapping not found on the pricing context")
-        return res
+        return _test_save(run_dir, res)
 
     def price(api, sc):
         head = {k: v for k, v in sc["header"].items() if v not in (None, "")}
@@ -1311,6 +1311,13 @@ LOOKUP_OPS = {"equals": "Equals", "not equals": "NotEquals", "greater or equals"
               "greater than": "GreaterThan", "less or equals": "LessOrEqual", "less than": "LessThan"}
 OPEN_TOP = 1e12  # upper bound of the highest band
 
+
+
+def _test_save(run_dir: Path, res: dict) -> dict:
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "procedure_test.json").write_text(json.dumps(res, indent=1, default=str))
+    return res
 
 def _colname(field: str, taken: set) -> str:
     import re
@@ -1660,24 +1667,28 @@ def revenue_settings(conn, run_dir: Path, to: str | None) -> dict:
     res["copy"], res["base"] = copy and copy.get("Name"), base and base.get("Name")
     if to == "copy" and not (copy and copy["active_version"]):
         res["errors"].append("the procedure copy is missing or inactive: run pricing apply and activate first")
-        return res
+        return _rs_save(run_dir, res)
     if to == "base" and not base:
         res["errors"].append("no active procedure of the org's own to switch back to")
-        return res
+        return _rs_save(run_dir, res)
     if not _browser_ok(conn):
         res["errors"].append("Revenue Settings has no API: this needs a Salesforce org and Playwright with Chromium")
-        return res
+        return _rs_save(run_dir, res)
     from . import revenue_settings as rs
     label = {"copy": res["copy"], "base": res["base"]}.get(to)
     r = rs.read_or_set(conn, label, run_dir, fallback=res["base"] if to == "copy" else None)
     res.update(r)
+    return _rs_save(run_dir, res)
+
+
+# ------------------------------------------------------------------ Price Revision (renewal uplift) check
+
+def _rs_save(run_dir: Path, res: dict) -> dict:
     out = Path(run_dir) / "pricing"
     out.mkdir(parents=True, exist_ok=True)
     (out / "revenue_settings.json").write_text(json.dumps(res, indent=1))
     return res
 
-
-# ------------------------------------------------------------------ Price Revision (renewal uplift) check
 def _revision_steps(conn, set_id: str) -> tuple[list[dict], list[dict]]:
     d = conn.rest("GET", f"{ES_PATH}/{set_id}")
     v = next((x for x in d.get("versions", []) if x.get("enabled")), (d.get("versions") or [{}])[0])
@@ -1942,11 +1953,21 @@ def context_check(conn, ds, run_dir: Path) -> dict:
             rca_fields[o] = conn.describe_fields(o)
         except Exception:  # noqa: BLE001
             rca_fields[o] = set()
-    for f in rule_fields(ds, run_dir):
+    added = set(json.loads((Path(run_dir) / "pricing" / "context_tags.json").read_text())) \
+        if (Path(run_dir) / "pricing" / "context_tags.json").exists() else set()
+    tags = {**_custom_tags(ctx_norm, ds), **tags}
+    merged: dict = {}
+    for f in rule_fields(ds, run_dir):  # one row per field (a field can be a condition and a lookup input)
+        m = merged.setdefault(f["field"], {**f, "use": [], "rules": []})
+        m["object"] = m["object"] or f["object"]
+        m["use"] = sorted(set(m["use"]) | set(f["use"]))
+        m["rules"] = sorted(set(m["rules"]) | set(f["rules"]))
+    for f in merged.values():
         fld, how = f["field"], None
         tag = tags.get(fld)
         if tag:
-            how = "tag_map.json" if fld in tag_file else "built-in"
+            how = ("tag_map.json" if fld in tag_file else
+                   "added by this tool" if fld in added or (fld.endswith("__c") and tag == fld) else "built-in")
         elif _norm(fld) in norm_tags:
             tag, how = norm_tags[_norm(fld)], "name match (tag)"
         elif _norm(fld) in ctx_norm:
