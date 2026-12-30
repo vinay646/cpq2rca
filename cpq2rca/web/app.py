@@ -893,7 +893,7 @@ def create_app(runs_dir="runs", password: str | None = None,
         return render_template("orgs.html", slots=slots, sf=bool(org_connections.sf_cli()),
                                aliases=org_connections.sf_aliases() if org_connections.sf_cli() else [],
                                busy=any((s["job"] or {}).get("status") == "running" for s in slots),
-                               store=_short_home(org_connections.home()))
+                               store=_short_home(org_connections.home()), where_secret=org_connections.where_secret)
 
     @app.post("/orgs/<slot>/connect")
     def orgs_connect(slot):

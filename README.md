@@ -155,8 +155,11 @@ You can filter, search and change selected rows in bulk. Every change is kept wi
    objects present (target), and whether Revenue Settings can be switched from the app.
 3. **Start a rehearsal**: extracts the CPQ org and opens Migration steps with the Revenue Cloud org already chosen.
 
-Connections are saved in `~/.cpq2rca/connections.json` (readable by your user only; `CPQ2RCA_HOME` moves it), never
-in a run folder; **Forget** removes one. The page is not available to testers in tester mode.
+Connections are saved in `~/.cpq2rca/connections.json` (`CPQ2RCA_HOME` moves it), never in a run folder; **Forget**
+removes one. A pasted SFDX auth URL (a long-lived login) goes to the system keychain - Windows Credential Manager, macOS
+Keychain or the Linux Secret Service - and the file keeps only the org details. Where there is no keychain (a bare
+server) it stays in the file, readable by your user only. Logins saved by an earlier version move into the keychain the
+next time they are used. Browser logins are kept by the Salesforce CLI itself. The page is not available to testers in tester mode.
 
 ## Pricing in the web UI
 

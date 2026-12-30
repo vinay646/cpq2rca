@@ -11,6 +11,7 @@ auth URLs are never shown in the app, written to a run folder or logged. "Forget
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -20,6 +21,8 @@ from datetime import datetime
 from pathlib import Path
 
 import requests
+
+log = logging.getLogger(__name__)
 
 SLOTS = {"cpq": "CPQ org (source)", "rca": "Revenue Cloud org (target)"}
 ALIASES = {"cpq": "cpq2rca-cpq", "rca": "cpq2rca-rca"}
@@ -69,6 +72,14 @@ def _update(fn) -> None:
 
 
 def forget(slot: str) -> None:
+    c = load().get(slot) or {}
+    if c.get("secret") == "keyring":
+        k = _keyring()
+        try:
+            if k:
+                k.delete_password(KEYRING_SERVICE, slot)
+        except Exception:  # noqa: BLE001 - already gone
+            pass
     _update(lambda d: d.pop(slot, None))
 
 
@@ -103,9 +114,65 @@ def _exchange(url: str) -> tuple[str, str]:
     return body.get("instance_url") or inst, body["access_token"]
 
 
+KEYRING_SERVICE = "cpq2rca"
+
+
+def _keyring():
+    """The system's secret store (Windows Credential Manager, macOS Keychain, Linux Secret Service), or None
+    where there is none (a bare server): then the auth URL stays in connections.json, readable by this user only."""
+    if os.environ.get("CPQ2RCA_NO_KEYRING"):
+        return None
+    try:
+        import keyring
+        from keyring.backends import fail
+        k = keyring.get_keyring()
+        if isinstance(k, fail.Keyring) or getattr(k, "priority", 1) <= 0:
+            return None
+        return keyring
+    except Exception:  # noqa: BLE001 - no usable backend: fall back to the private file
+        return None
+
+
+def where_secret(c: dict) -> str:
+    return {"keyring": "the system keychain", "file": "a private file on this computer"}.get(c.get("secret"), "")
+
+
 def save_auth_url(slot: str, url: str) -> None:
     parse_auth_url(url)
-    _update(lambda d: d.__setitem__(slot, {"method": "sfdx", "auth_url": url.strip(), "saved": _now()}))
+    url = url.strip()
+    rec = {"method": "sfdx", "saved": _now(), "secret": "file", "auth_url": url}
+    k = _keyring()
+    if k:
+        try:
+            k.set_password(KEYRING_SERVICE, slot, url)
+            rec = {"method": "sfdx", "saved": _now(), "secret": "keyring"}
+        except Exception as e:  # noqa: BLE001
+            log.warning("System keychain refused the secret (%s): kept in the private file", type(e).__name__)
+    _update(lambda d: d.__setitem__(slot, rec))
+
+
+def _auth_url(slot: str, c: dict) -> str:
+    """The slot's auth URL; one still in the file moves into the keychain when there is one."""
+    if c.get("auth_url"):
+        k = _keyring()
+        if k:
+            try:
+                k.set_password(KEYRING_SERVICE, slot, c["auth_url"])
+                url = c["auth_url"]
+
+                def move(d):
+                    d[slot] = {**{x: v for x, v in d.get(slot, c).items() if x != "auth_url"}, "secret": "keyring"}
+                _update(move)
+                return url
+            except Exception:  # noqa: BLE001
+                pass
+        return c["auth_url"]
+    k = _keyring()
+    url = k.get_password(KEYRING_SERVICE, slot) if k else None
+    if not url:
+        raise RuntimeError(f"The saved login for the {SLOTS[slot]} is missing from the system keychain: connect it "
+                           "again on the Connect orgs page.")
+    return url
 
 
 def save_alias(slot: str, alias: str) -> None:
@@ -170,8 +237,9 @@ def connector(slot: str):
     if not c:
         raise RuntimeError(f"Connect the {SLOTS[slot]} first (Connect orgs page).")
     if c["method"] == "sfdx":
-        inst, tok = _exchange(c["auth_url"])
-        return SalesforceConnector(inst, tok, token_refresher=lambda: _exchange(c["auth_url"])[1])
+        url = _auth_url(slot, c)
+        inst, tok = _exchange(url)
+        return SalesforceConnector(inst, tok, token_refresher=lambda: _exchange(url)[1])
     return SalesforceConnector.from_sf_cli(c["alias"])
 
 

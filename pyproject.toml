@@ -8,7 +8,8 @@ version = "0.1.1"
 description = "Salesforce CPQ to Revenue Cloud Advanced migration tool - Phase 1: extract, explain, assess"
 authors = [{ name = "Streamforce Solutions" }]
 requires-python = ">=3.10"
-dependencies = ["requests>=2.31", "networkx>=3.0", "python-docx>=1.1", "openpyxl>=3.1", "Flask>=3.0", "Pillow>=10"]
+dependencies = ["requests>=2.31", "networkx>=3.0", "python-docx>=1.1", "openpyxl>=3.1", "Flask>=3.0", "Pillow>=10",
+                "keyring>=24"]  # saved org logins go to Windows Credential Manager / macOS Keychain
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.8"]
