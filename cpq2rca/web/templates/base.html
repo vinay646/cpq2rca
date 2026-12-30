@@ -10,7 +10,8 @@
 <a href="{{ url_for('findings', name=name) }}">Findings</a>
 <a href="{{ url_for('fields', name=name) }}">Fields</a>
 <a href="{{ url_for('cutover', name=name) }}">Cut-over</a>
-<a href="{{ url_for('home') }}">All runs</a></nav>{% endif %}
+<a href="{{ url_for('home') }}">All runs</a>{% if is_admin %} <a href="{{ url_for('orgs_page') }}">Connect orgs</a>{% endif %}</nav>
+{% elif is_admin %}<nav><a href="{{ url_for('home') }}">All runs</a> <a href="{{ url_for('orgs_page') }}">Connect orgs</a></nav>{% endif %}
 {% if tester_mode %}<div class="who">
 {% if viewer %}<span class="small">Connected: <b>{{ viewer.display_name or viewer.username or viewer.org_id }}</b>{% if viewer.username %} ({{ viewer.username }}){% endif %}</span>
 <form method="post" action="{{ url_for('disconnect') }}" class="inline"><button class="link">Disconnect</button></form>{% endif %}

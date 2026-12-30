@@ -30,6 +30,7 @@ read access to CPQ objects, <b>API Enabled</b> and <b>View Setup and Configurati
 <span class="small muted">If the name is taken, a number is added; existing runs are never overwritten.</span></p>
 <p><label>Source<br><select name="source" style="width:100%" onchange="for(const e of document.querySelectorAll('.src'))e.hidden=e.dataset.s!==this.value">
 {% if viewer %}<option value="org">My connected org ({{ viewer.username or viewer.org_id }})</option>{% endif %}
+{% if is_admin and cpq_conn %}<option value="conn" selected>Connected CPQ org ({{ (cpq_conn.org or {}).name or 'Connect orgs page' }})</option>{% endif %}
 <option value="sample">Sample org (Northwind, synthetic)</option>
 {% if is_admin %}<option value="sf">Salesforce CLI alias</option>
 <option value="token">Instance URL + access token</option><option value="folder">Export folder on server</option>{% endif %}</select></label></p>
@@ -39,6 +40,7 @@ read access to CPQ objects, <b>API Enabled</b> and <b>View Setup and Configurati
 <p class="src" data-s="folder" hidden><input name="folder" placeholder="/path/to/export" style="width:100%"></p>
 {% if is_admin or config.get('TESTER_AI') %}<p class="small"><label><input type="checkbox" name="ai" value="1"> Polish explanations with Claude (needs API key on server)</label></p>{% endif %}
 <button>Extract &amp; analyse</button></form>
-<p class="small muted">Read-only: the tool only runs describe and SOQL queries against the org.</p></div></div>
+<p class="small muted">Read-only: the tool only runs describe and SOQL queries against the org.
+{% if is_admin %}<a href="{{ url_for('orgs_page') }}">Connect your CPQ and Revenue Cloud orgs</a>{% endif %}</p></div></div>
 {% endif %}
 {% endblock %}

@@ -76,3 +76,4 @@ ol.stages li.done { border-color: #bfe3cd; background: #f3fbf6; }
 ol.stages li.done span { background: #1f8a4c; color: #fff; }
 div.btnrow { margin: 4px 0; } div.btnrow > span { display: inline-block; min-width: 120px; }
 label.okbox { display: inline-block; margin-bottom: 2px; }
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:860px){.pair{grid-template-columns:1fr}} details summary{cursor:pointer;margin-top:8px}

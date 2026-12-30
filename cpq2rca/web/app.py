@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, Response, abort, flash, redirect, render_template, request, send_file, session, url_for
 
-from .. import __version__, pipeline
+from .. import __version__, org_connections, pipeline
 from ..catalog import BY_NAME, CATEGORY_ORDER
 from ..report.branding import COMPANY, logo_path
 from . import oauth
@@ -43,6 +43,7 @@ from . import oauth
 log = logging.getLogger(__name__)
 
 JOBS: dict[str, dict] = {}
+ORG_JOBS: dict[str, dict] = {}  # Connect orgs page: {slot: {"status", "message"}}
 JOB_FILE = "job.json"
 OWNER_FILE = "owner.json"
 INTERNAL_FILES = {"step_job.json", "target.json", JOB_FILE, OWNER_FILE}
@@ -81,6 +82,11 @@ def field_tabs(r: dict) -> list[dict]:
                      "count": sum(len(v) for v in objs.values())})
     tabs.append({"key": "logic", "label": "Used by CPQ logic", "count": len(r.get("custom_fields") or [])})
     return tabs
+
+
+def _conn_label(slot: str) -> str:
+    o = (org_connections.public(slot) or {}).get("org") or {}
+    return f"Connected Revenue Cloud org: {o.get('name') or 'see Connect orgs'} ({o.get('instance_url', '')})"
 
 
 def create_app(runs_dir="runs", password: str | None = None,
@@ -132,6 +138,8 @@ def create_app(runs_dir="runs", password: str | None = None,
     @app.context_processor
     def identity():
         return {"tester_mode": tester_mode, "viewer": viewer(), "is_admin": is_admin(),
+                "cpq_conn": org_connections.public("cpq") if is_admin() else None,
+                "rca_conn": org_connections.public("rca") if is_admin() else None,
                 "admin_login": tester_mode and bool(password)}
 
     # ------------------------------------------------------------ security
@@ -259,13 +267,21 @@ def create_app(runs_dir="runs", password: str | None = None,
         if kind == "org" and not me:
             flash("Connect a Salesforce org first.")
             return redirect(url_for("home"))
+        if kind == "conn" and not org_connections.public("cpq"):
+            flash("Connect the CPQ org first (Connect orgs).")
+            return redirect(url_for("orgs_page"))
         name = reserve_run(clean_run_name(request.form.get("name")))
+        if request.form.get("rehearsal") and org_connections.public("rca"):
+            (runs / name / "target.json").write_text(json.dumps(
+                {"kind": "conn", "slot": "rca", "label": _conn_label("rca")}, indent=1))
         if tester_mode and me:
             (runs / name / OWNER_FILE).write_text(json.dumps(
                 {"owner": oauth.owner_key(me), "username": me.get("username"),
                  "org_id": me.get("org_id"), "created": datetime.now().isoformat(timespec="seconds")}, indent=1))
         if kind == "org":
             source = "org"
+        elif kind == "conn":
+            source = "conn"
         elif kind == "sample":
             source = "sample"
         elif kind == "folder":
@@ -280,7 +296,9 @@ def create_app(runs_dir="runs", password: str | None = None,
         def work():
             job = JOBS[name]
             try:
-                if source == "org":
+                if source == "conn":
+                    conn = org_connections.connector("cpq")
+                elif source == "org":
                     from ..connectors.salesforce import SalesforceConnector
                     conn = SalesforceConnector(me["instance_url"], me["access_token"],
                                                token_refresher=lambda: oauth.refresh(cfg, me))
@@ -472,6 +490,8 @@ def create_app(runs_dir="runs", password: str | None = None,
             t = {"kind": "practice", "label": "Practice Revenue Cloud org (offline, inside this run)"}
         elif kind == "org" and me:
             t = {"kind": "org", "label": f"My connected org ({me.get('instance_url', '')})"}
+        elif kind == "conn" and is_admin() and org_connections.public("rca"):
+            t = {"kind": "conn", "slot": "rca", "label": _conn_label("rca")}
         elif kind == "sf" and is_admin() and re.fullmatch(r"[A-Za-z0-9_.@-]{1,80}", request.form.get("alias", "")):
             t = {"kind": "sf", "alias": request.form["alias"], "label": f"Salesforce CLI alias {request.form['alias']}"}
         else:
@@ -492,6 +512,8 @@ def create_app(runs_dir="runs", password: str | None = None,
                                        token_refresher=lambda: oauth.refresh(cfg, me))
         if t["kind"] == "sf" and is_admin():
             return make_connector(f"sf:{t['alias']}")
+        if t["kind"] == "conn" and is_admin():
+            return org_connections.connector(t["slot"])
         raise RuntimeError("Choose the Revenue Cloud org first")
 
     @app.post("/run/<name>/action/<action>")
@@ -688,6 +710,74 @@ def create_app(runs_dir="runs", password: str | None = None,
         if fname not in allowed:
             abort(404)
         return send_file(allowed[fname], as_attachment=True)
+
+    # ------------------------------------------------- Connect orgs (CPQ source + Revenue Cloud target)
+    def admin_only():
+        if not is_admin():
+            abort(403)
+
+    def org_job(slot: str, fn, done_msg: str):
+        ORG_JOBS[slot] = {"status": "running", "message": "Working..."}
+
+        def work():
+            try:
+                fn()
+                r = org_connections.check(slot)
+                ORG_JOBS[slot] = {"status": "done" if r["ok"] else "failed",
+                                  "message": done_msg if r["ok"] else "Connected, but some checks failed: see below."}
+            except Exception as e:  # noqa: BLE001 - shown on the page
+                ORG_JOBS[slot] = {"status": "failed", "message": str(e)[:400]}
+        threading.Thread(target=work, daemon=True).start()
+
+    @app.route("/orgs")
+    def orgs_page():
+        admin_only()
+        slots = [{"key": k, "title": v, "conn": org_connections.public(k), "job": ORG_JOBS.get(k)}
+                 for k, v in org_connections.SLOTS.items()]
+        return render_template("orgs.html", slots=slots, sf=bool(org_connections.sf_cli()),
+                               aliases=org_connections.sf_aliases() if org_connections.sf_cli() else [],
+                               busy=any((s["job"] or {}).get("status") == "running" for s in slots),
+                               store=str(org_connections.home()))
+
+    @app.post("/orgs/<slot>/connect")
+    def orgs_connect(slot):
+        admin_only()
+        if slot not in org_connections.SLOTS:
+            abort(404)
+        how = request.form.get("method")
+        try:
+            if how == "browser":
+                env, dom = request.form.get("env", "production"), request.form.get("domain", "")
+                org_job(slot, lambda: org_connections.browser_login(slot, env, dom), "Logged in and checked.")
+            elif how == "sfdx":
+                org_connections.save_auth_url(slot, request.form.get("auth_url", ""))
+                org_job(slot, lambda: None, "Connected and checked.")
+            elif how == "sf":
+                org_connections.save_alias(slot, request.form.get("alias", ""))
+                org_job(slot, lambda: None, "Connected and checked.")
+            else:
+                abort(400)
+        except ValueError as e:
+            flash(str(e))
+        return redirect(url_for("orgs_page"))
+
+    @app.post("/orgs/<slot>/check")
+    def orgs_check(slot):
+        admin_only()
+        if slot not in org_connections.SLOTS or not org_connections.public(slot):
+            abort(404)
+        org_job(slot, lambda: None, "Checked.")
+        return redirect(url_for("orgs_page"))
+
+    @app.post("/orgs/<slot>/forget")
+    def orgs_forget(slot):
+        admin_only()
+        if slot not in org_connections.SLOTS:
+            abort(404)
+        org_connections.forget(slot)
+        ORG_JOBS.pop(slot, None)
+        flash(f"{org_connections.SLOTS[slot]}: connection removed from this computer.")
+        return redirect(url_for("orgs_page"))
 
     # ------------------------------------------------- Salesforce connect (tester mode)
     def callback_url() -> str:
