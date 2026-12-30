@@ -63,3 +63,24 @@ def test_approvals_page_review_and_two_phases(run):
     page = c.get("/run/demo/steps").get_data(as_text=True)
     assert page.index("Phase 1: Configuration migration") < page.index("Phase 2: Data migration")
     assert "Next: Mapping" in c.get("/run/demo/fields").get_data(as_text=True)
+
+
+def test_client_overview_and_migration_one_pager(run):
+    from cpq2rca import overview
+
+    d, r = run
+    build_documents(d, r)
+    works = Document(d / "How_Your_CPQ_Org_Works.docx")
+    text = "\n".join(p.text for p in works.paragraphs)
+    assert "How a quote works, step by step" in text and "Price the quote." in text and "Get approval." in text
+    assert "__c" not in text and "`" not in text and "(s)" not in text  # client wording
+    assert works.sections[0].header.paragraphs[0]._p.xpath(".//pic:pic")  # company logo
+    assert len(text.split()) < 900  # about two pages
+    mig = "\n".join(p.text for p in Document(d / "Migration_At_A_Glance.docx").paragraphs)
+    assert "What the migration tool does automatically" in mig and "Next steps" in mig and len(mig.split()) < 450
+    assert overview.plain("sets X to the formula `A*B` from lookup table Region_Map__c") == "sets X with a formula from the table Region Map"
+    c = webapp.create_app(d.parent).test_client()
+    page = c.get("/run/demo/overview").get_data(as_text=True)
+    assert "How your CPQ org works" in page and "Moving to Revenue Cloud at a glance" in page and "Next: Dashboard" in page
+    assert c.get("/run/demo/download/How_Your_CPQ_Org_Works.docx").status_code == 200
+    assert c.get("/run/demo/download/Migration_At_A_Glance.docx").status_code == 200

@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}Overview - {{ name }}{% endblock %}{% block body %}
+{% macro render(sections) %}{% for s in sections %}<h3>{{ s.heading }}</h3>
+{% if s.text %}<p>{{ s.text }}</p>{% endif %}
+{% if s.table %}<table class="small ovtable">{% if s.table_head %}<tr><th>{{ s.table_head[0] }}</th><th>{{ s.table_head[1] }}</th></tr>{% endif %}{% for k, v in s.table %}<tr><td>{{ k }}</td><td><b>{{ v }}</b></td></tr>{% endfor %}</table>{% endif %}
+{% if s.steps %}<ol class="ovsteps">{% for k, v in s.steps %}<li><b>{{ k }}.</b> {{ v }}</li>{% endfor %}</ol>{% endif %}
+{% if s.bullets %}<ul>{% for b in s.bullets %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
+{% endfor %}{% endmacro %}
+<h1>How your CPQ org works</h1>
+<div class="sub">{{ o.org }}, configuration as of {{ o.as_of }}. Written for the client: share it before the detailed
+documents. <a href="{{ url_for('download', name=name, fname='How_Your_CPQ_Org_Works.docx') }}">Download (Word, 2 pages)</a></div>
+<div class="card overview">{{ render(o.works) }}</div>
+<h1 style="margin-top:1.5rem">Moving to Revenue Cloud at a glance</h1>
+<div class="sub">A separate one-page summary of the migration, to share when you discuss the project.
+<a href="{{ url_for('download', name=name, fname='Migration_At_A_Glance.docx') }}">Download (Word, 1 page)</a></div>
+<div class="card overview">{{ render(o.migration) }}</div>
+{% endblock %}

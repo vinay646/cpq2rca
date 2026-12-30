@@ -92,3 +92,7 @@ nav a.guide { font-weight: 600; }
 .guide-shot { max-width: 100%; border: 1px solid #d5dbe3; border-radius: 6px; margin-top: .6rem; }
 .tip { background: #f3f7fc; border-left: 3px solid #2a7ab8; padding: .4rem .6rem; }
 .guide-steps code, .tip code { background: #eef2f7; padding: .05rem .35rem; border-radius: 4px; font-weight: 600; }
+.overview h3 { margin: 1rem 0 .3rem; color: #16365c; }
+.overview h3:first-child { margin-top: 0; }
+.ovtable { max-width: 520px; }
+.ovsteps li { margin: .35rem 0; line-height: 1.45; }

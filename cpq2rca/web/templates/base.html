@@ -5,6 +5,7 @@
 <span class="t">CPQ to RCA Migration Tool</span>
 {% if name is defined %}<nav>
 <a href="{{ url_for('steps_page', name=name) }}"><b>Migration steps</b></a>
+<a href="{{ url_for('overview', name=name) }}">Overview</a>
 <a href="{{ url_for('dashboard', name=name) }}">Dashboard</a>
 <a href="{{ url_for('findings', name=name) }}">Findings</a>
 <a href="{{ url_for('items', name=name) }}">Configuration</a>
@@ -23,7 +24,7 @@
 </header><main>
 {% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash">{{ m }}</div>{% endfor %}{% endwith %}
 {% block body %}{% endblock %}
-{% if name is defined %}{% set flow = [('dashboard', 'Dashboard'), ('findings', 'Findings'), ('items', 'Configuration'), ('fields', 'Fields'), ('mapping_page', 'Mapping'), ('approvals_page', 'Approvals & docs')] %}
+{% if name is defined %}{% set flow = [('overview', 'Overview'), ('dashboard', 'Dashboard'), ('findings', 'Findings'), ('items', 'Configuration'), ('fields', 'Fields'), ('mapping_page', 'Mapping'), ('approvals_page', 'Approvals & docs')] %}
 {% set ep = request.endpoint %}{% set eps = flow|map('first')|list %}
 {% if ep in eps %}{% set i = eps.index(ep) %}<div class="flowbar"><span class="small muted">Review order:</span>
 {% for e, label in flow %}<a href="{{ url_for(e, name=name) }}" class="{{ 'cur' if e == ep }}">{{ loop.index }} {{ label }}</a>{% if not loop.last %} &rsaquo; {% endif %}{% endfor %}

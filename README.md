@@ -59,6 +59,18 @@ The user needs read access to the SBQQ (and optional sbaa) objects. Only describ
 **View Setup and Configuration**; without it that part is reported as incomplete and the rest of the run continues.
 Fields that do not exist in the org's CPQ package version are skipped and logged in the manifest.
 
+## Client overview
+
+Every run also writes two short documents for the client (company logo), shown on the **Overview** page, the first
+stop of the review order:
+
+- `How_Your_CPQ_Org_Works.docx` (about two pages): what the org sells, how a quote works step by step (start,
+  configure, price, approve, send, after the sale), what makes the org work the way it does, what runs behind the
+  scenes, and what is worth tidying up. Built only from the extract and analysis, in plain words: no API names or
+  formulas, and features the org does not use are left out.
+- `Migration_At_A_Glance.docx` (one page): effort, what happens to each item, what the tool does automatically,
+  what needs the team, the biggest risks and the next steps.
+
 ## Step-by-step guide
 
 Click **Guide** (top right of the app) for the step-by-step guide with screenshots, or **Download as Word** on

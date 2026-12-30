@@ -55,6 +55,8 @@ PARTS = [
     {"id": "assess", "anchor": "assess", "title": "Step 1. Review the CPQ assessment", "image": "dashboard.png",
      "intro": "Understand what the CPQ org has before moving anything. Follow the order of the bar at the bottom of "
               "each page (Next button).", "steps": [
+        "Overview: how the org works in two pages, written for the client - what it sells, how a quote goes from "
+        "start to contract, what is special. Download it to share; the migration summary is a separate one-pager.",
         "Dashboard: the overall picture - how many items, how complex, effort estimate.",
         "Findings: what blocks the migration or needs a decision. Read every High finding.",
         "Configuration: every product rule, price rule, discount schedule and template explained in plain English, "
