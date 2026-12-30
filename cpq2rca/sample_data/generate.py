@@ -429,7 +429,11 @@ qt = add("SBQQ__QuoteTemplate__c", Name="Northwind Standard Proposal", SBQQ__Def
          SBQQ__DeploymentStatus__c="Deployed")
 for i, (n, t) in enumerate([("Cover Letter", "HTML"), ("Line Items", "Line Items"),
                             ("Terms & Conditions", "Quote Terms")], 1):
-    c = add("SBQQ__TemplateContent__c", Name=n, SBQQ__Type__c=t)
+    c = add("SBQQ__TemplateContent__c", Name=n, SBQQ__Type__c=t,
+            SBQQ__Markup__c=("<p>Dear {!SBQQ__Quote__c.SBQQ__PrimaryContact__c},</p><p>Thank you for considering "
+                             "Northwind Cloud. This proposal for {!SBQQ__Quote__c.SBQQ__Account__c} is valid until "
+                             "{!SBQQ__Quote__c.SBQQ__ExpirationDate__c}.</p><p>Payment terms: "
+                             "{!SBQQ__Quote__c.SBQQ__PaymentTerms__c}</p>") if t == "HTML" else None)
     add("SBQQ__TemplateSection__c", Name=n, SBQQ__Template__c=qt, SBQQ__Content__c=c,
         SBQQ__DisplayOrder__c=i * 10)
 
@@ -542,6 +546,35 @@ AUTOMATION = {
         {"id": "3005g00000000002AAA", "name": "Order Activation Process", "api_name": "Order_Activation_Process",
          "object": "Order", "active": True, "process_type": "Workflow", "trigger_type": "RecordAfterSave",
          "description": None},
+    ],
+    "approval_processes": [
+        {"id": "04a5g00000000001AAA", "name": "Quote Discount Approval", "api_name": "Quote_Discount_Approval",
+         "object": "SBQQ__Quote__c", "active": True, "record_lock": "Total", "metadata": True,
+         "description": "Discounts above 15% need the sales manager; above 30% finance as well.",
+         "label": "Quote Discount Approval",
+         "entry_criteria": {"items": [{"field": "SBQQ__Quote__c.SBQQ__AverageCustomerDiscount__c",
+                                       "operation": "greaterThan", "value": "15"}],
+                            "formula": None, "boolean_filter": None},
+         "steps": [
+             {"name": "Sales_Manager", "label": "Sales manager", "criteria": {},
+              "approvers": [{"type": "userHierarchyField", "name": None}], "when_multiple": None,
+              "if_criteria_not_met": None, "reject_behavior": "RejectRequest", "allow_delegate": True},
+             {"name": "Finance", "label": "Finance",
+              "criteria": {"items": [{"field": "SBQQ__Quote__c.SBQQ__AverageCustomerDiscount__c",
+                                      "operation": "greaterThan", "value": "30"}], "formula": None,
+                           "boolean_filter": None},
+              "approvers": [{"type": "queue", "name": "Finance_Approvers"}], "when_multiple": "FirstResponse",
+              "if_criteria_not_met": "ApproveRecord", "reject_behavior": "BackToPrevious", "allow_delegate": False}],
+         "initial_submission_actions": [{"type": "FieldUpdate", "name": "Set_Status_In_Review"}],
+         "final_approval_actions": [{"type": "FieldUpdate", "name": "Set_Status_Approved"},
+                                    {"type": "Alert", "name": "Notify_Owner_Approved"}],
+         "final_rejection_actions": [{"type": "FieldUpdate", "name": "Set_Status_Rejected"}],
+         "recall_actions": [], "allowed_submitters": [{"type": "owner", "submitter": None}],
+         "record_editability": "AdminOnly", "next_automated_approver": {"user_field": "Manager",
+                                                                        "use_owner_field": False}},
+        {"id": "04a5g00000000002AAA", "name": "Large Deal Review", "api_name": "Large_Deal_Review",
+         "object": "Opportunity", "active": False, "record_lock": "Total", "metadata": False,
+         "description": None, "steps": [{"name": "VP_Sales", "label": "VP Sales"}]},
     ],
     "errors": [],
 }

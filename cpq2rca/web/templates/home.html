@@ -18,7 +18,7 @@ read access to CPQ objects, <b>API Enabled</b> and <b>View Setup and Configurati
 <h1>{% if tester_mode and not is_admin %}Your runs{% else %}Migration runs{% endif %}</h1><div class="sub">Each run extracts a CPQ org, explains its configuration and produces the readiness assessment.</div>
 <div class="two"><div>
 {% if runs %}<div class="tbl"><table><tr><th>Run</th><th>Organisation</th><th>Extracted</th><th>Items</th><th>Complexity</th><th>Effort</th></tr>
-{% for r in runs %}<tr><td><a href="{{ url_for('dashboard', name=r.name) }}">{{ r.name }}</a></td><td>{{ r.org }}</td><td class="small">{{ r.when|nicedate }}</td>
+{% for r in runs %}<tr><td><a href="{{ url_for('steps_page', name=r.name) }}">{{ r.name }}</a></td><td>{{ r.org }}</td><td class="small">{{ r.when|nicedate }}</td>
 <td>{{ r['items'] }}</td><td><span class="pill {{ r.rating }}">{{ r.rating }}</span></td><td>{{ r.days }} d</td></tr>{% endfor %}</table></div>
 {% else %}<div class="card">No runs yet. Start one with the sample org to see the output.</div>{% endif %}
 {% for n, j in jobs.items() if j.status != 'done' %}<p class="small">Job <a href="{{ url_for('job', name=n) }}">{{ n }}</a>: {{ j.status }}</p>{% endfor %}

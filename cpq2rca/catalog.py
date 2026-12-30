@@ -208,7 +208,7 @@ CATALOG: list[ObjectSpec] = [
        ["SBQQ__Default__c", "SBQQ__DeploymentStatus__c"],
        rca_target="Document Generation template"),
     _o("SBQQ__TemplateContent__c", "Template Content", "Documents & Approvals",
-       ["SBQQ__Type__c"],
+       ["SBQQ__Type__c", "SBQQ__Markup__c"],
        rca_target="(part of document template)"),
     _o("SBQQ__TemplateSection__c", "Template Section", "Documents & Approvals",
        ["SBQQ__Template__c", "SBQQ__Content__c", "SBQQ__DisplayOrder__c"],

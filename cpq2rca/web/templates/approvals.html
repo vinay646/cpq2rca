@@ -1,0 +1,39 @@
+{% extends "base.html" %}{% block title %}Approvals and documents{% endblock %}{% block body %}
+<h1>Approvals and quote documents</h1>
+<div class="sub">What the CPQ org uses to approve quotes and to print them, and what it becomes in Revenue Cloud.
+Review both, download the document template, then mark this step reviewed.</div>
+
+<h2>1. Approval check</h2>
+<div class="card small">
+{% if auto_status in ('not_available', None) %}<span class="sev-High">This run has no automation metadata (an export folder or an older run): approval processes were not checked. Run it again against the org.</span>
+{% else %}Checked: standard Salesforce approval processes on CPQ and quote objects{% if r.summary.get('packages') %}{% endif %}, and Advanced Approvals (<code>sbaa</code>) rules.
+{% for e in auto_errors %}<div class="sev-Medium">{{ e }}</div>{% endfor %}{% endif %}</div>
+{% if aps %}
+<div class="tbl"><table><tr><th>Approval</th><th>Applies when</th><th>Steps and approvers</th><th>Revenue Cloud</th><th>Notes</th></tr>
+{% for a in aps %}<tr class="{{ '' if a.active else 'muted' }}"><td><a href="{{ url_for('item', name=name, item_id=a.id) }}"><b>{{ a.name }}</b></a><div class="small muted">{{ a.type }} on {{ a.object }}{% if not a.active %} &middot; inactive{% endif %}</div></td>
+<td class="small">{{ a.when }}</td><td class="small">{% for s_ in a.actions %}{{ s_ }}<br>{% endfor %}{% for d in a.details %}<div class="muted">{{ d }}</div>{% endfor %}</td>
+<td class="small">{{ a.rca_target }}<div><span class="pill {{ a.approach }}">{{ a.approach }}</span></div></td><td class="small">{% for n in a.notes %}{{ n }}<br>{% endfor %}</td></tr>{% endfor %}</table></div>
+<p class="small">Revenue Cloud approves quotes with flow approval processes on the Quote object. Each row above is rebuilt as one,
+with the same entry criteria, steps and approvers; field names change from the CPQ quote to the Revenue Cloud quote.</p>
+{% else %}<div class="card">No approval processes or approval rules were found on the CPQ and quote objects: nothing to rebuild.</div>{% endif %}
+
+<h2>2. Quote document template</h2>
+<div class="card"><a class="btn" href="{{ url_for('download', name=name, fname='documents/Quote_Document_Template.docx') }}">Download Quote_Document_Template.docx</a>
+<p class="small">Built from CPQ template <b>{{ tp.template or '(none found)' }}</b>: {{ tp.sections|length }} section(s), {{ tp.terms|length }} active quote term(s) in print order{% if tp.terms|selectattr('conditions')|list %}, {{ tp.terms|selectattr('conditions')|list|length }} of them conditional{% endif %}.
+Upload it in Revenue Cloud's Document Template Designer, and set up its data mapper from the token table below.</p>
+{% for n in tp.notes %}<div class="small sev-Medium">{{ n }}</div>{% endfor %}</div>
+<h3>Sections</h3><ol class="small">{% for s_ in tp.sections %}<li><b>{{ s_.name }}</b> ({{ s_.type }}){% if s_.paragraphs %}: {{ s_.paragraphs|join(' ')|truncate(160) }}{% endif %}</li>{% endfor %}</ol>
+<h3>Quote terms</h3>
+<div class="tbl"><table><tr><th>#</th><th>Term</th><th>Printed</th><th>Text</th></tr>
+{% for t in tp.terms %}<tr><td>{{ loop.index }}</td><td>{{ t.name }}{% if t.locked %}<div class="small muted">locked</div>{% endif %}</td>
+<td class="small">{% if t.conditions %}only when {{ t.conditions|join(' ' ~ ('or' if t.logic|lower == 'any' else 'and') ~ ' ') }} <code>{{ t.show_token }}</code>{% else %}always{% endif %}</td>
+<td class="small">{{ t.paragraphs|join(' ')|truncate(220) }}</td></tr>{% else %}<tr><td colspan="4">No active quote terms.</td></tr>{% endfor %}</table></div>
+<h3>Token table (for the data mapper)</h3>
+<div class="tbl"><table class="small"><tr><th>Token</th><th>Revenue Cloud source</th><th>What it is</th></tr>
+{% for t in tp.tokens %}<tr><td><code>{{ '{{' ~ t.token ~ '}}' }}</code></td><td>{{ t.source }}</td><td>{{ t.what }}</td></tr>{% endfor %}</table></div>
+
+<div class="card"><form method="post" action="{{ url_for('mark_reviewed', name=name, key='approvals') }}" class="inline">
+<input type="hidden" name="back" value="{{ url_for('approvals_page', name=name) }}">
+{% if reviewed %}<span class="chip done">Reviewed by {{ reviewed.by }}, {{ reviewed.at|nicedate }}</span> <button name="undo" value="1" class="link">Undo</button>
+{% else %}<button>Mark approvals and documents as reviewed</button>{% endif %}</form></div>
+{% endblock %}

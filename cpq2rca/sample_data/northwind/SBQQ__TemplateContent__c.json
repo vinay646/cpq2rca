@@ -2,16 +2,19 @@
   {
     "Id": "a345g0000000001AAA",
     "Name": "Cover Letter",
-    "SBQQ__Type__c": "HTML"
+    "SBQQ__Type__c": "HTML",
+    "SBQQ__Markup__c": "<p>Dear {!SBQQ__Quote__c.SBQQ__PrimaryContact__c},</p><p>Thank you for considering Northwind Cloud. This proposal for {!SBQQ__Quote__c.SBQQ__Account__c} is valid until {!SBQQ__Quote__c.SBQQ__ExpirationDate__c}.</p><p>Payment terms: {!SBQQ__Quote__c.SBQQ__PaymentTerms__c}</p>"
   },
   {
     "Id": "a345g0000000002AAA",
     "Name": "Line Items",
-    "SBQQ__Type__c": "Line Items"
+    "SBQQ__Type__c": "Line Items",
+    "SBQQ__Markup__c": null
   },
   {
     "Id": "a345g0000000003AAA",
     "Name": "Terms & Conditions",
-    "SBQQ__Type__c": "Quote Terms"
+    "SBQQ__Type__c": "Quote Terms",
+    "SBQQ__Markup__c": null
   }
 ]

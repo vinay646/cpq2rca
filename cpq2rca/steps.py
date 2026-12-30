@@ -64,10 +64,21 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
     out = []
 
     # 1. Assess
-    out.append({"key": "assess", "title": "Assess the CPQ org", "status": DONE,
-                "summary": f"{s.get('items', 0)} configuration items explained, complexity "
-                           f"{s.get('complexity_rating', '-')}, about {s.get('effort_days', '-')} days of effort.",
-                "next": "", "links": [("Dashboard", "dashboard"), ("Findings", "findings")]})
+    rv = _read(run_dir / "reviews.json") or {}
+    a_sum = (f"{s.get('items', 0)} configuration items explained, complexity {s.get('complexity_rating', '-')}, "
+             f"about {s.get('effort_days', '-')} days of effort.")
+    if rv.get("assess"):
+        a_st, a_next = DONE, ""
+        a_sum += f" Reviewed by {rv['assess'].get('by')} on {str(rv['assess'].get('at'))[:10]}."
+    else:
+        a_st = NEXT
+        a_next = ("Review in this order: 1 Dashboard (the overall picture), 2 Findings (what blocks or needs a "
+                  "decision), 3 Configuration (every rule explained), 4 Fields (what Revenue Cloud needs). Then mark "
+                  "the assessment reviewed.")
+    out.append({"key": "assess", "title": "Review the CPQ assessment", "status": a_st, "summary": a_sum,
+                "next": a_next, "review": "assess", "reviewed": rv.get("assess"),
+                "links": [("1 Dashboard", "dashboard"), ("2 Findings", "findings"), ("3 Configuration", "items"),
+                          ("4 Fields", "fields")]})
 
     # Mapping review (does not lock later steps: rehearsals can run while the mapping is reviewed)
     from . import mapping as mp
@@ -95,8 +106,8 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
     else:
         out.append({"key": "connect", "title": "Connect the Revenue Cloud org", "status": NEXT,
                     "summary": "Not checked yet.",
-                    "next": "Add the Revenue Cloud org's SFDX auth URL as a GitHub secret and run the workflow with "
-                            "rca_auth_secret set (or run: cpq2rca resolve --out RUN --target sf:ALIAS).",
+                    "next": "Choose the Revenue Cloud org in the box above (connect it first on the Connect orgs page, "
+                            "or use the practice org to try everything offline), then click Check the org.",
                     "links": []})
     connected = bool(tc)
 
@@ -104,7 +115,7 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
     pm = (tc or {}).get("product_match") or {}
     created = (cat_last or {}).get("created") or {}
     if not connected:
-        st, summ, nxt = LOCKED, "Needs the Revenue Cloud org (step 2).", ""
+        st, summ, nxt = LOCKED, "Needs the Revenue Cloud org connected first (step 'Connect the Revenue Cloud org').", ""
     elif cat_last and cat_last.get("action") == "apply" and created.get("Product2") and not cat_last.get("errors"):
         st = DONE
         summ = f"Loaded {cat_last['at'][:10]}: " + ", ".join(f"{v} {k}" for k, v in created.items()) + "."
@@ -142,7 +153,7 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
     if r_plan:
         links.append(("Product_Rules_Plan.xlsx", "file:rules/Product_Rules_Plan.xlsx"))
     if not catalog_done:
-        st, summ, nxt = LOCKED, f"{nr} CPQ product rule / option constraint record(s).", "Needs the catalog loaded (step 3)."
+        st, summ, nxt = LOCKED, f"{nr} CPQ product rule / option constraint record(s).", "Needs the products loaded first (step 'Products, selling models...')."
     elif r_last and r_last.get("action") == "apply":
         c = r_last.get("created") or {}
         st = DONE if c.get("Active models") and not r_last["errors"] else ATTENTION
@@ -170,7 +181,7 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
         links.append(("Pricing_Plan.xlsx", "file:pricing/Pricing_Plan.xlsx"))
     stages = pricing_stages(run_dir)
     if not catalog_done:
-        st, summ, nxt = LOCKED, f"{npr} CPQ pricing record(s).", "Needs the catalog loaded (step 3)."
+        st, summ, nxt = LOCKED, f"{npr} CPQ pricing record(s).", "Needs the products loaded first (step 'Products, selling models...')."
     elif p_last and p_last.get("action") == "apply":
         c = p_last.get("created") or {}
         pr = p_last.get("procedure") or {}
@@ -211,6 +222,40 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
                 "summary": summ, "next": nxt, "links": links,
                 "stages": stages["list"] if p_last and p_last.get("action") == "apply" else []})
 
+    # Approvals and quote documents (review; does not lock later steps)
+    aps = [i for i in analysis.get("items", []) if i.get("type") in ("Approval Process", "Approval Rule")]
+    terms = [i for i in analysis.get("items", []) if i.get("type") == "Quote Term"]
+    ap_sum = (f"{len(aps)} approval process(es) or rule(s) to rebuild as Revenue Cloud flow approvals; quote document "
+              f"template generated with {len(terms)} quote term(s)." if aps else
+              f"No approval processes or rules found; quote document template generated with {len(terms)} term(s).")
+    if rv.get("approvals"):
+        out.append({"key": "approvals", "title": "Approvals and quote documents", "status": DONE,
+                    "summary": ap_sum + f" Reviewed {str(rv['approvals'].get('at'))[:10]}.", "next": "",
+                    "review": "approvals", "reviewed": rv.get("approvals"),
+                    "links": [("Approvals and documents", "approvals_page")]})
+    else:
+        out.append({"key": "approvals", "title": "Approvals and quote documents", "status": NEXT, "summary": ap_sum,
+                    "next": "Open Approvals and documents: check each approval and its Revenue Cloud rebuild, download "
+                            "the quote document template, then mark the step reviewed.",
+                    "review": "approvals", "reviewed": None,
+                    "links": [("Approvals and documents", "approvals_page")]})
+
+    # ---------------- Phase 2: data migration (accounts, opportunities, contracts, assets, orders, quotes)
+    def _n(obj):
+        p = run_dir / "extract" / f"txn__{obj}.json"
+        try:
+            return len(json.loads(p.read_text())) if p.exists() else 0
+        except ValueError:
+            return 0
+    same = (tc or {}).get("same_org")
+    out.append({"key": "accounts", "title": "Accounts and opportunities", "status": NOT_BUILT,
+                "summary": f"{_n('Account')} account(s) and {_n('Opportunity')} opportunity(ies) behind live contracts "
+                           "and open quotes.",
+                "next": ("Same org: accounts and opportunities stay as they are." if same else
+                         "Separate org: they must exist in Revenue Cloud first; today the tool matches accounts by "
+                         "name (see the target check). Loading them is the first part of phase 2."),
+                "links": [("Cut-over", "cutover")]})
+
     # 6. Contracts and open quotes
     if not rd:
         out.append({"key": "contracts", "title": "Contracts, subscriptions and open quotes", "status": TODO,
@@ -223,7 +268,7 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
         out.append({"key": "contracts", "title": "Contracts, subscriptions and open quotes", "status": st,
                     "summary": f"{ts['contracts']} active contract(s), {fix} need a data fix first; "
                                f"{ls.get('orders', 0)} order file(s) and {ls.get('quotes', 0)} quote file(s) prepared.",
-                    "next": ("Needs the catalog loaded (step 3)." if not catalog_done else
+                    "next": ("Needs the products loaded first (step 'Products, selling models...')." if not catalog_done else
                              "Fix the contracts marked 'Fix data first' in CPQ, then rerun." if fix else
                              "Rehearse the order load in the Revenue Cloud sandbox."),
                     "links": [("Cut-over", "cutover")]})
@@ -238,6 +283,18 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
         out.append({"key": "reconcile", "title": "Reconcile Revenue Cloud with CPQ", "status": LOCKED,
                     "summary": "Runs after the orders are loaded and activated.", "next": "", "links": []})
 
+    phase2 = {"accounts", "contracts", "reconcile"}
+    p1 = [x for x in out if x["key"] not in phase2]
+    p1_done = all(x["status"] == DONE for x in p1)
+    for x in out:
+        x["phase"] = 2 if x["key"] in phase2 else 1
+        if x["phase"] == 2 and not p1_done and x["status"] != DONE:
+            x["status"] = LOCKED
+            x["next"] = "Phase 2 starts when every phase 1 (configuration) step is done."
     for i, st in enumerate(out, 1):
         st["n"] = i
+    # the one step to work on now: the first that is neither done nor locked
+    focus = next((x for x in out if x["status"] in (NEXT, ATTENTION, TODO)), None)
+    if focus:
+        focus["focus"] = True
     return out

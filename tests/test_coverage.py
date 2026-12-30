@@ -132,6 +132,9 @@ class FakeOrg(SalesforceConnector):
         self.fail = set(fail)
         self.queries = []
 
+    def read_metadata(self, mtype, full_names):
+        return {}  # no Metadata API access: steps come from ProcessNode
+
     def _get(self, url, params=None):
         if url.endswith("/describe"):
             obj = url.split("/sobjects/")[1].split("/")[0]
@@ -173,6 +176,13 @@ class FakeOrg(SalesforceConnector):
                 {"Id": "03d3", "ValidationName": "Account_Rule", "Active": True, "ErrorMessage": "x",
                  "EntityDefinitionId": "Account", "NamespacePrefix": None},
             ],
+            "ProcessDefinition": [
+                {"Id": "04a1", "Name": "Quote Approval", "DeveloperName": "Quote_Approval",
+                 "TableEnumOrId": "SBQQ__Quote__c", "State": "Active", "Description": None, "LockType": "Total"},
+                {"Id": "04a2", "Name": "Account Approval", "DeveloperName": "Account_Approval",
+                 "TableEnumOrId": "Account", "State": "Active", "Description": None, "LockType": "Total"},
+            ],
+            "ProcessNode": [{"Name": "Manager", "DeveloperName": "Manager"}],
             "FlowDefinitionView": [
                 {"DurableId": "300a", "ApiName": "Quote_Flow", "Label": "Quote Flow", "ProcessType": "AutoLaunchedFlow",
                  "TriggerType": "RecordAfterSave", "TriggerObjectOrEventId": None,
@@ -194,9 +204,44 @@ def test_salesforce_automation_inventory():
     assert [(v["name"], v["object"], v["active"]) for v in a["validation_rules"]] == \
         [("Need_Region", "SBQQ__QuoteLine__c", True), ("Opp_Rule", "Opportunity", False)]
     assert [(f["api_name"], f["object"]) for f in a["flows"]] == [("Quote_Flow", "SBQQ__Quote__c")]
+    assert [(p["api_name"], p["object"], p["metadata"], [s["label"] for s in p["steps"]])
+            for p in a["approval_processes"]] == [("Quote_Approval", "SBQQ__Quote__c", False, ["Manager"])]
     tooling = [q for u, q in org.queries if "/tooling/" in u]
     assert any("FROM ApexTrigger" in q for q in tooling) and any("FROM ValidationRule" in q for q in tooling)
     assert not any("FROM FlowDefinitionView" in q for q in tooling)
+
+
+def test_approval_process_metadata_is_parsed():
+    from cpq2rca.connectors.salesforce import approval_from_metadata
+    xml = b"""<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+    xmlns="http://soap.sforce.com/2006/04/metadata"><soapenv:Body><readMetadataResponse><result>
+    <records xsi:type="ApprovalProcess" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <fullName>SBQQ__Quote__c.Quote_Approval</fullName><label>Quote Approval</label>
+    <entryCriteria><criteriaItems><field>SBQQ__Quote__c.SBQQ__AverageCustomerDiscount__c</field>
+    <operation>greaterThan</operation><value>15</value></criteriaItems></entryCriteria>
+    <approvalStep><name>Mgr</name><label>Manager</label><assignedApprover><approver><type>userHierarchyField</type>
+    </approver></assignedApprover><rejectBehavior><type>RejectRequest</type></rejectBehavior></approvalStep>
+    <approvalStep><name>Fin</name><label>Finance</label><assignedApprover><approver><name>Finance_Q</name>
+    <type>queue</type></approver><whenMultipleApprovers>Unanimous</whenMultipleApprovers></assignedApprover>
+    <entryCriteria><criteriaItems><field>SBQQ__Quote__c.SBQQ__AverageCustomerDiscount__c</field>
+    <operation>greaterThan</operation><value>30</value></criteriaItems></entryCriteria>
+    <ifCriteriaNotMet>ApproveRecord</ifCriteriaNotMet></approvalStep>
+    <finalApprovalActions><action><name>Set_Approved</name><type>FieldUpdate</type></action></finalApprovalActions>
+    </records></result></readMetadataResponse></soapenv:Body></soapenv:Envelope>"""
+    org = SalesforceConnector("https://acme.my.salesforce.com", "tok")
+    sent = {}
+
+    class R:
+        content = xml
+    org.s.post = lambda url, data, timeout, headers: sent.update(url=url, data=data) or R()
+    m = org.read_metadata("ApprovalProcess", ["SBQQ__Quote__c.Quote_Approval"])
+    assert "/services/Soap/m/" in sent["url"] and b"<met:type>ApprovalProcess</met:type>" in sent["data"]
+    ap = approval_from_metadata(m["SBQQ__Quote__c.Quote_Approval"])
+    assert ap["entry_criteria"]["items"][0]["value"] == "15"
+    assert [(s["label"], s["approvers"][0]["type"], s["when_multiple"]) for s in ap["steps"]] == \
+        [("Manager", "userHierarchyField", None), ("Finance", "queue", "Unanimous")]
+    assert ap["steps"][1]["if_criteria_not_met"] == "ApproveRecord"
+    assert ap["final_approval_actions"] == [{"type": "FieldUpdate", "name": "Set_Approved"}]
 
 
 def test_salesforce_automation_partial_failure():

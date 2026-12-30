@@ -46,7 +46,7 @@ JOBS: dict[str, dict] = {}
 ORG_JOBS: dict[str, dict] = {}  # Connect orgs page: {slot: {"status", "message"}}
 JOB_FILE = "job.json"
 OWNER_FILE = "owner.json"
-INTERNAL_FILES = {"step_job.json", "target.json", JOB_FILE, OWNER_FILE}
+INTERNAL_FILES = {"step_job.json", "target.json", "reviews.json", "mapping.json", JOB_FILE, OWNER_FILE}
 _LOCK = threading.Lock()
 _NAME_RE = re.compile(r"[\w-][\w.-]{0,63}")  # no leading dot: blocks "." / ".." / hidden folders
 
@@ -82,6 +82,16 @@ def field_tabs(r: dict) -> list[dict]:
                      "count": sum(len(v) for v in objs.values())})
     tabs.append({"key": "logic", "label": "Used by CPQ logic", "count": len(r.get("custom_fields") or [])})
     return tabs
+
+
+REVIEW_KEYS = {"assess", "approvals"}
+
+
+def reviews(base: Path) -> dict:
+    try:
+        return json.loads((base / "reviews.json").read_text()) if (base / "reviews.json").exists() else {}
+    except ValueError:
+        return {}
 
 
 def _conn_label(slot: str) -> str:
@@ -329,7 +339,7 @@ def create_app(runs_dir="runs", password: str | None = None,
             abort(404)
         j = read_job(name)
         if j and j["status"] == "done":
-            return redirect(url_for("dashboard", name=name))
+            return redirect(url_for("steps_page", name=name))
         return render_template("job.html", name=name, job=j)
 
     @app.route("/run/<name>")
@@ -733,6 +743,34 @@ def create_app(runs_dir="runs", password: str | None = None,
                 flash(f"Could not read the workbook: {e.__class__.__name__}")
         return redirect(url_for("mapping_page", name=name))
 
+    @app.route("/run/<name>/approvals")
+    def approvals_page(name):
+        r = load(name)
+        base = run_path(name)
+        from .. import doc_template
+        from ..model import Dataset
+        tp = doc_template.write(Dataset(base), base, logo_path())
+        aps = [i for i in r["items"] if i["type"] in ("Approval Process", "Approval Rule", "Approval Chain")]
+        auto = read_json(base / "extract" / "_automation.json") or {}
+        return render_template("approvals.html", name=name, r=r, s=r["summary"], aps=aps, tp=tp,
+                               auto_status=(r["summary"].get("automation") or {}).get("status")
+                               or ("read" if auto else "not_available"),
+                               auto_errors=[e for e in auto.get("errors", []) if e.startswith("Approval")],
+                               reviewed=reviews(base).get("approvals"))
+
+    @app.post("/run/<name>/review/<key>")
+    def mark_reviewed(name, key):
+        base = run_path(name)
+        if key not in REVIEW_KEYS:
+            abort(404)
+        data = reviews(base)
+        if request.form.get("undo"):
+            data.pop(key, None)
+        else:
+            data[key] = {"by": who(), "at": datetime.now().isoformat(timespec="seconds")}
+        (base / "reviews.json").write_text(json.dumps(data, indent=1))
+        return redirect(request.form.get("back") or url_for("steps_page", name=name))
+
     @app.route("/run/<name>/fields")
     def fields(name):
         r = load(name)
@@ -769,6 +807,8 @@ def create_app(runs_dir="runs", password: str | None = None,
         if fname.startswith("pricing/decision_tables/") and fname.endswith(".csv") and "/.." not in fname \
                 and (base / fname).is_file():
             return send_file(base / fname, as_attachment=True)
+        if fname == "documents/Quote_Document_Template.docx" and (base / fname).is_file():
+            return send_file(base / fname, as_attachment=True, download_name=f"{name}-Quote_Document_Template.docx")
         if fname in ("catalog/Catalog_Load_Plan.xlsx", "rules/Product_Rules_Plan.xlsx", "pricing/Pricing_Plan.xlsx") and (base / fname).is_file():
             return send_file(base / fname, as_attachment=True)
         if fname not in allowed:

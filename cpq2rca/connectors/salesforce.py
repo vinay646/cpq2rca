@@ -25,6 +25,52 @@ MAX_ATTEMPTS = 4
 RETRY_STATUS = (429, 500, 502, 503, 504)
 
 
+def _as_list(v) -> list:
+    return [] if v is None else v if isinstance(v, list) else [v]
+
+
+def _criteria(c) -> dict:
+    if not isinstance(c, dict):
+        return {}
+    return {"items": [{"field": i.get("field"), "operation": i.get("operation"), "value": i.get("value")}
+                      for i in _as_list(c.get("criteriaItems")) if isinstance(i, dict)],
+            "formula": c.get("formula"), "boolean_filter": c.get("booleanFilter")}
+
+
+def _actions(a) -> list[dict]:
+    return [{"type": x.get("type"), "name": x.get("name")} for x in _as_list((a or {}).get("action"))
+            if isinstance(x, dict)]
+
+
+def approval_from_metadata(m: dict) -> dict:
+    """The parts of ApprovalProcess metadata a migration needs, in plain structures."""
+    steps = []
+    for s in _as_list(m.get("approvalStep")):
+        ap = (s.get("assignedApprover") or {}) if isinstance(s, dict) else {}
+        steps.append({
+            "name": s.get("name"), "label": s.get("label"), "criteria": _criteria(s.get("entryCriteria")),
+            "approvers": [{"type": a.get("type"), "name": a.get("name")} for a in _as_list(ap.get("approver"))
+                          if isinstance(a, dict)],
+            "when_multiple": ap.get("whenMultipleApprovers"),
+            "if_criteria_not_met": s.get("ifCriteriaNotMet"),
+            "reject_behavior": (s.get("rejectBehavior") or {}).get("type") if isinstance(s.get("rejectBehavior"), dict)
+            else None,
+            "allow_delegate": s.get("allowDelegate") == "true"})
+    nxt = m.get("nextAutomatedApprover") or {}
+    return {"entry_criteria": _criteria(m.get("entryCriteria")), "steps": steps,
+            "initial_submission_actions": _actions(m.get("initialSubmissionActions")),
+            "final_approval_actions": _actions(m.get("finalApprovalActions")),
+            "final_rejection_actions": _actions(m.get("finalRejectionActions")),
+            "recall_actions": _actions(m.get("recallActions")),
+            "allowed_submitters": [{"type": x.get("type"), "submitter": x.get("submitter")}
+                                   for x in _as_list(m.get("allowedSubmitters")) if isinstance(x, dict)],
+            "record_editability": m.get("recordEditability"),
+            "next_automated_approver": {"user_field": nxt.get("userHierarchyField"),
+                                        "use_owner_field": nxt.get("useApproverFieldOfRecordOwner") == "true"}
+            if nxt else None,
+            "label": m.get("label")}
+
+
 class SfCliError(RuntimeError):
     """A Salesforce CLI command failed; the message is the CLI's own."""
 
@@ -481,7 +527,7 @@ class SalesforceConnector(Connector):
         return out
 
     def automation(self, objects: list[str]) -> dict:
-        result = {"apex_triggers": [], "validation_rules": [], "flows": [], "errors": []}
+        result = {"apex_triggers": [], "validation_rules": [], "flows": [], "approval_processes": [], "errors": []}
         try:
             ents = self._entities(objects)
         except Exception as e:  # noqa: BLE001
@@ -547,10 +593,80 @@ class SalesforceConnector(Connector):
                     "process_type": r.get("ProcessType"), "trigger_type": r.get("TriggerType"),
                     "description": r.get("Description")})
 
+        def approvals():
+            defs = self._query("SELECT Id, Name, DeveloperName, TableEnumOrId, State, Description, LockType "
+                               "FROM ProcessDefinition WHERE Type = 'Approval'")
+            found = []
+            for d in defs:
+                ent = resolve(d.get("TableEnumOrId"))
+                if ent:
+                    found.append((d, ent["name"]))
+            meta = {}
+            try:
+                names = [f"{obj}.{d['DeveloperName']}" for d, obj in found]
+                for i in range(0, len(names), 10):
+                    meta.update(self.read_metadata("ApprovalProcess", names[i:i + 10]))
+            except ApiLimitExceeded:
+                raise
+            except Exception as e:  # noqa: BLE001 - keep the list without details
+                result["errors"].append(f"Approval process details (Metadata API): {e.__class__.__name__}: "
+                                        f"{str(e)[:200]}")
+            for d, obj in found:
+                m = meta.get(f"{obj}.{d['DeveloperName']}")
+                rec = {"id": d["Id"], "name": d.get("Name") or d["DeveloperName"], "api_name": d["DeveloperName"],
+                       "object": obj, "active": d.get("State") == "Active", "description": d.get("Description"),
+                       "record_lock": d.get("LockType"), "metadata": bool(m)}
+                if m:
+                    rec.update(approval_from_metadata(m))
+                else:
+                    rec["steps"] = [{"name": n.get("DeveloperName"), "label": n.get("Name")} for n in self._query(
+                        f"SELECT Name, DeveloperName FROM ProcessNode WHERE ProcessDefinitionId = '{d['Id']}'")]
+                result["approval_processes"].append(rec)
+
         run("Apex triggers", triggers)
         run("Validation rules", validation_rules)
         run("Flows", flows)
+        run("Approval processes", approvals)
         return result
+
+    def read_metadata(self, mtype: str, full_names: list[str]) -> dict[str, dict]:
+        """Metadata API readMetadata (read-only), as {fullName: nested dict}. Repeated tags become lists."""
+        import xml.etree.ElementTree as ET
+        from xml.sax.saxutils import escape
+
+        names = "".join(f"<met:fullNames>{escape(n)}</met:fullNames>" for n in full_names)
+        body = ('<?xml version="1.0" encoding="utf-8"?><soapenv:Envelope '
+                'xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
+                'xmlns:met="http://soap.sforce.com/2006/04/metadata"><soapenv:Header><met:SessionHeader>'
+                f'<met:sessionId>{escape(self._token)}</met:sessionId></met:SessionHeader></soapenv:Header>'
+                f'<soapenv:Body><met:readMetadata><met:type>{escape(mtype)}</met:type>{names}</met:readMetadata>'
+                '</soapenv:Body></soapenv:Envelope>')
+        ver = self.api.rsplit("/v", 1)[-1]
+        r = self.s.post(f"{self.instance_url}/services/Soap/m/{ver}", data=body.encode(), timeout=self.timeout,
+                        headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '""',
+                                 "Accept": "text/xml"})
+        root = ET.fromstring(r.content)
+
+        def strip(tag):
+            return tag.rsplit("}", 1)[-1]
+        fault = next((e for e in root.iter() if strip(e.tag) == "faultstring"), None)
+        if fault is not None:
+            raise RuntimeError(fault.text or "Metadata API fault")
+
+        def conv(e):
+            kids = list(e)
+            if not kids:
+                return e.text
+            out: dict = {}
+            for k in kids:
+                out.setdefault(strip(k.tag), []).append(conv(k))
+            return {k: v[0] if len(v) == 1 else v for k, v in out.items()}
+        res = {}
+        for rec in (e for e in root.iter() if strip(e.tag) == "records"):
+            d = conv(rec)
+            if isinstance(d, dict) and d.get("fullName"):
+                res[d["fullName"]] = d
+        return res
 
     def query_all(
         self,

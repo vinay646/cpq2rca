@@ -79,3 +79,8 @@ label.okbox { display: inline-block; margin-bottom: 2px; }
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:860px){.pair{grid-template-columns:1fr}} details summary{cursor:pointer;margin-top:8px}
 table.map input.wide{width:100%;min-width:180px} table.map textarea{width:100%;min-width:160px;font:inherit}
 table.map tr.skip td{background:#fafafa;color:#7a8594} div.filters select, div.filters input{margin:2px}
+.donext{border-left:5px solid var(--navy);margin-bottom:14px}.donext .t{font-size:18px;font-weight:700;color:var(--navy);margin:2px 0}
+li.step.focus{border:2px solid var(--navy);box-shadow:0 2px 8px rgba(20,66,115,.12)}
+.flowbar{margin-top:28px;padding:12px 16px;background:#fff;border:1px solid var(--line);border-radius:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.flowbar a.cur{font-weight:700;text-decoration:underline}.flowbar .btn{margin-left:auto}
+h2.phase{margin:22px 0 2px}

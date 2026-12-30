@@ -43,8 +43,14 @@ def build_documents(run_dir: str | Path, result: dict | None = None, logo: str |
     run_dir = Path(run_dir)
     if result is None:
         result = json.loads((run_dir / "analysis.json").read_text())
-    return [write_configuration_document(result, run_dir / "CPQ_Configuration_Document.docx", logo),
+    from . import doc_template
+    from .model import Dataset
+
+    docs = [write_configuration_document(result, run_dir / "CPQ_Configuration_Document.docx", logo),
             write_inventory(result, run_dir / "CPQ_Inventory_and_Assessment.xlsx", logo)]
+    if (run_dir / "extract" / "manifest.json").exists():  # also documents/Quote_Document_Template.docx
+        doc_template.write(Dataset(run_dir), run_dir, logo)
+    return docs
 
 
 def run_all(conn, run_dir: str | Path, ai: bool = False, logo=None, progress=None) -> dict:
