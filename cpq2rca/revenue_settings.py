@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 STEP = "Set Up Salesforce Pricing"
 PAGE = "/lightning/setup/RevenueSettings/home"
@@ -31,6 +31,19 @@ def _ready(page) -> bool:
         return False
 
 
+def _where(page) -> str:
+    """Where the browser is, without the query string (it can hold a session) or any page content."""
+    try:
+        u = urlsplit(page.url)
+        info = {"host_kind": u.netloc.split(".", 1)[-1] if "." in u.netloc else u.netloc, "path": u.path,
+                "ready": _ready(page), "login_form": bool(page.locator("#username, input[name=pw]").count()),
+                "step_found": bool(page.get_by_text(STEP).count()),
+                "setup_steps": page.locator("li .slds-pill__label").count()}
+        return ", ".join(f"{k}={v}" for k, v in info.items())
+    except Exception as e:  # noqa: BLE001
+        return f"page state unreadable: {type(e).__name__}"
+
+
 def _open(page, instance: str, token: str, timeout: int = 90) -> None:
     page.goto(f"{instance}/secur/frontdoor.jsp?sid={quote(token)}&retURL={quote(PAGE)}", wait_until="load")
     end = time.time() + timeout
@@ -39,14 +52,14 @@ def _open(page, instance: str, token: str, timeout: int = 90) -> None:
             break
         time.sleep(1)
     else:
-        raise SettingsError("Revenue Settings did not open (login or page load); nothing was changed")
+        raise SettingsError("Revenue Settings did not open; nothing was changed (" + _where(page) + ")")
     time.sleep(3)
     for name in ("Dismiss", "Got It", "Close"):  # in-app prompts that mask the page
         b = page.get_by_role("button", name=name, exact=True)
         if b.count() and b.first.is_visible():
             try:
                 b.first.click(timeout=3000)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - best effort
                 pass
 
 
@@ -111,7 +124,7 @@ def read_or_set(conn, label: str | None, run_dir: Path, fallback: str | None = N
                     time.sleep(1)
                 try:
                     _choose(page, li, label)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - any failure: put the old value back
                     back = fallback or res["before"]
                     res["errors"].append(f"switch failed: {str(e)[:400]}")
                     if back:
@@ -135,7 +148,7 @@ def read_or_set(conn, label: str | None, run_dir: Path, fallback: str | None = N
             res["errors"].append(str(e).replace(token, "***")[:600])
             try:
                 page.screenshot(path=str(shots / "error.png"))
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - best effort
                 pass
         finally:
             browser.close()
