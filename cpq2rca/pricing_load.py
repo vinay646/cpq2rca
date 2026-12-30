@@ -1622,3 +1622,63 @@ def revenue_settings(conn, run_dir: Path, to: str | None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "revenue_settings.json").write_text(json.dumps(res, indent=1))
     return res
+
+
+# ------------------------------------------------------------------ Price Revision (renewal uplift) check
+def _revision_steps(conn, set_id: str) -> tuple[list[dict], list[dict]]:
+    d = conn.rest("GET", f"{ES_PATH}/{set_id}")
+    v = next((x for x in d.get("versions", []) if x.get("enabled")), (d.get("versions") or [{}])[0])
+    return [s for s in v.get("steps") or [] if s.get("actionType") == "PriceRevision"], v.get("steps") or []
+
+
+def revision_check(conn, run_dir: Path) -> dict:
+    """Read-only: compare the Price Revision steps of the org's procedure and the copy (parameters, lookup table
+    and its input columns, the group filter that decides which lines they run on)."""
+    res = {"action": "revision check", "at": _now(), "steps": [], "errors": []}
+    procs = procedures(conn)
+    copy = next((p for p in procs if p["ours"]), None)
+    base = next((p for p in procs if not p["ours"] and p["active_version"]), None)
+    if not copy or not base:
+        res["errors"].append("no procedure copy or no base procedure")
+        return res
+    try:
+        b_steps, b_all = _revision_steps(conn, base["Id"])
+        c_steps, _ = _revision_steps(conn, copy["Id"])
+    except RuntimeError as e:
+        res["errors"].append(str(e)[:500])
+        return res
+    c_by = {s["name"]: s for s in c_steps}
+    for s in b_steps:
+        bp = {p["name"]: p for p in (s.get("customElement") or {}).get("parameters", [])}
+        c = c_by.get(s["name"])
+        cp = {p["name"]: p for p in ((c or {}).get("customElement") or {}).get("parameters", [])}
+        lid = (bp.get("LookUpId") or {}).get("value")
+        cols, table = [], {}
+        if lid:
+            cols = [x for x in _q(conn, "DecisionTableParameter", ["DecisionTableId", "FieldName", "Usage", "Operator",
+                                                                    "DataType", "IsRequired"],
+                                  f"DecisionTableId = '{lid}'") or [] if x.get("DecisionTableId") == lid]
+            table = (_q(conn, "DecisionTable", ["Id", "DeveloperName", "Status", "SourceObject"], f"Id = '{lid}'")
+                     or [{}])[0]
+        parent = next((g for g in b_all if g.get("name") == s.get("parentStep")), {})
+        cond = parent.get("conditionLogic") or parent.get("condition") or parent.get("conditions")
+        res["steps"].append({
+            "step": s["name"], "in_copy": bool(c), "group": s.get("parentStep"),
+            "group_condition": json.dumps(cond)[:800] if cond else None,
+            "base_params": {k: f"{p.get('type')}:{p.get('value')}" for k, p in bp.items()},
+            "missing_in_copy": sorted(set(bp) - set(cp)),
+            "changed_in_copy": sorted(k for k in set(bp) & set(cp) if bp[k].get("value") != cp[k].get("value")),
+            "lookup": {"id_set": bool(lid), "name": (bp.get("LookUpApiName") or {}).get("value"),
+                       "found": bool(table), "status": table.get("Status"), "source": table.get("SourceObject"),
+                       "inputs": [f"{x.get('FieldName')}({x.get('Operator') or ''}"
+                                  f"{', required' if x.get('IsRequired') else ''})"
+                                  for x in cols if (x.get("Usage") or "").lower() == "input"],
+                       "outputs": [x.get("FieldName") for x in cols if (x.get("Usage") or "").lower() == "output"]},
+        })
+    for model in ("PriceRevisionPolicy", "IndexRate"):
+        rows = _q(conn, model, ["Id"])
+        res[f"{model}_rows"] = None if rows is None else len(rows)
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "revision_check.json").write_text(json.dumps(res, indent=1))
+    return res
