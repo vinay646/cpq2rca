@@ -1069,6 +1069,7 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
         return ln, {"Pricebook": e.get("Pricebook2Id"), "CurrencyIsoCode": e.get("CurrencyIsoCode")}
 
     scenarios = []  # {"header": {...}, "lines": [...], "meta": [...]}
+    formula_rules = []  # (product code, formula) in evaluation order: the last one that matches sets the discount
     formula = {"header": {}, "lines": [], "meta": []}
     n = 0
     for it in translate(ds)["rules"]:
@@ -1119,6 +1120,7 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                      and c["operator"] == "Equals"), None)
         form = next((p["value"] for s in st for p in (s.get("customElement") or {}).get("parameters", [])
                      if p["name"].endswith("-input") and p["type"] == "Formula"), "")
+        formula_rules.append((code, form))
         p = prods.get(code)
         for term in (12, 36):
             ln, head = line(p, term) if p else (None, None)
@@ -1133,6 +1135,13 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                                                                               "ListPrice": ln["UnitPrice"]})})
     if formula["lines"]:
         scenarios.insert(0, formula)
+    for sc in scenarios:  # every rule that matches a line counts, as in CPQ (a tier price and a discount together)
+        for ln, mt in zip(sc["lines"], sc["meta"]):
+            ds_ = [_eval_formula(f_, {"ItemSubscriptionTerm": ln["SubscriptionTerm"], "LineItemQuantity": 1,
+                                      "ListPrice": ln["UnitPrice"]}) for c_, f_ in formula_rules
+                   if c_ == ln.get("ProductCode")]
+            if ds_:
+                mt["expected_discount"] = ds_[-1]
     if not scenarios:
         res["errors"].append("no sample lines could be built")
         return res
@@ -1190,9 +1199,11 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                 # the original procedure prices the line without the rule: the copy should be that less the discount
                 xp = mt.get("expected_price")
                 if c is not None and b and xp is not None and lp:
-                    # override: the copy prices the line at the row's value (term multipliers apply to both)
-                    verdict = "match (row price used)" if abs(c - b * xp / lp) <= max(0.01, abs(b) * 1e-6) \
-                        else "mismatch"
+                    # override: the line is priced at the row's value (term multipliers apply to both), then any
+                    # discount the other rules set
+                    f_ = xp / lp * (1 - (x or 0) / 100)
+                    verdict = (("match (row price" + (" and rule discount" if x else "") + ")")
+                               if abs(c - b * f_) <= max(0.01, abs(b) * 1e-6) else "mismatch")
                 elif c is not None and b and x is not None:
                     if abs(c - b * (1 - x / 100)) <= max(0.01, abs(b) * 1e-6):
                         verdict = "match (discount read as percent)"
