@@ -291,3 +291,15 @@ def test_activate_and_deactivate_the_copy(work):
     pricing_load.set_copy_active(conn, work, True)
     rb = pricing_load.rollback(conn, work)  # rollback deactivates, then deletes
     assert rb["errors"] == [] and rb["deleted"]["PricingProcedure"] == 1
+
+
+def test_revision_check_reports_dropped_parameters(work):
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    add_live_like_rule(work)
+    catalog_load.apply(conn, Dataset(work), work)
+    pricing_load.apply_procedure(conn, Dataset(work), work)
+    r = pricing_load.revision_check(conn, work)
+    assert r["errors"] == [] and r["steps"]
+    s = r["steps"][0]
+    assert s["in_copy"] and "ValidStartDate" in s["missing_in_copy"]  # the practice org refuses it as the live one did

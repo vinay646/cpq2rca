@@ -118,7 +118,7 @@ def main(argv=None):
     p = sub.add_parser("pricing", help="CPQ discount schedules / price rules -> Revenue Cloud pricing "
                                        "(plan / apply / rollback / inspect)")
     p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate",
-                                      "use-copy", "use-original", "settings"])
+                                      "use-copy", "use-original", "settings", "check-revision"])
     p.add_argument("--out", required=True)
     p.add_argument("--target", help="Revenue Cloud org (apply / rollback): sf:ALIAS | token | folder:PATH")
     p.add_argument("--logo")
@@ -207,6 +207,19 @@ def main(argv=None):
                 print(f"  context node {node}: {len(attrs)} tags: {', '.join(attrs)[:1500]}")
             if r.get("context"):
                 print(f"  context keys: {r['context']['keys']}")
+            for e in r["errors"]:
+                print(f"  error: {e}")
+            return
+        if args.action == "check-revision":
+            r = pricing_load.revision_check(make_connector(args.target), out)
+            print(f"Revision check: {len(r['steps'])} step(s), policies {r.get('PriceRevisionPolicy_rows')}, "
+                  f"index rates {r.get('IndexRate_rows')}, errors {len(r['errors'])}")
+            for s in r["steps"]:
+                print(f"  rev step {s['step']}: in copy {s['in_copy']}; missing {s['missing_in_copy']}; "
+                      f"changed {s['changed_in_copy']}")
+                print(f"  rev lookup: {s['lookup']}")
+                print(f"  rev params: {s['base_params']}")
+                print(f"  rev group: {s['group']} {s['group_condition']}")
             for e in r["errors"]:
                 print(f"  error: {e}")
             return
