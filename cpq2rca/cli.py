@@ -241,7 +241,7 @@ def main(argv=None):
                     for i, t in enumerate(pr.get("tables") or [], 1):  # names and values stay out of logs
                         print(f"  lookup table {i}: {t.get('api')} rows {t.get('rows')} (skipped {t.get('skipped_rows')}) "
                               f"banded={t.get('banded')} done={t.get('done')} inputs={t.get('inputs')} "
-                              f"matched={len(t.get('matched') or [])} dropped={t.get('dropped')} versions={t.get('versions')}"
+                              f"matched={len(t.get('matched') or [])} dropped={t.get('dropped')} versions={t.get('versions')} api={t.get('api_version')}"
                               + (f" error: {re.sub(r'01t[0-9A-Za-z]{12,15}', '01t...', t['error'])}"
                                  if t.get("error") else ""))
                     for x in pr.get("repairs") or []:
