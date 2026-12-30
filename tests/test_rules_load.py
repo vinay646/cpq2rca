@@ -283,3 +283,21 @@ def test_practice_org_refuses_a_product_in_two_active_models(work):
     finally:
         rules_load._group = real
     assert any("included in other active models" in e["error"] for e in r["errors"])
+
+
+def test_count_summary_variables_by_product_name():
+    from types import SimpleNamespace
+
+    from cpq2rca.rules_load import _summary_condition
+
+    B = lambda: SimpleNamespace(by_name={"training": [("training", "TRAIN", {})]}, by_code={})  # noqa: E731
+
+    v = {"Name": "Training lines", "SBQQ__AggregateFunction__c": "Count", "SBQQ__AggregateField__c": "Quantity",
+         "SBQQ__FilterField__c": "SBQQ__ProductName__c", "SBQQ__Operator__c": "equals",
+         "SBQQ__FilterValue__c": "Training", "SBQQ__TargetObject__c": "Product Option", "SBQQ__Scope__c": "Quote"}
+    assert _summary_condition(v, "==", "1", B())[0] == "training[TRAIN] > 0"
+    assert _summary_condition(v, "==", "0", B())[0] == "training[TRAIN] == 0"
+    assert _summary_condition(v, ">", "2", B())[0] is None  # not exact: left for manual rebuild
+    assert "whole quote" in _summary_condition(v, "!=", "0", B())[1]
+    assert _summary_condition(dict(v, SBQQ__AggregateFunction__c="Sum"), ">=", "3", B())[0] == "training[TRAIN] >= 3"
+    assert _summary_condition(dict(v, SBQQ__FilterValue__c="Other"), "==", "1", B())[0] is None
