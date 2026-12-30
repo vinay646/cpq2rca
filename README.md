@@ -339,6 +339,12 @@ cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
 - **Activate:** `cpq2rca pricing activate|deactivate --target ...` (workflow `pricing_action`) switches the copy's
   version on or off. Quotes use it only once Revenue Settings (or a procedure plan) names it. The price test leaves
   an already active copy active; rollback deactivates before deleting.
+- **Revenue Settings:** `cpq2rca pricing use-copy|use-original|settings --target ...` (workflow `pricing_action`)
+  sets or reads the procedure quotes and orders use (Setup > Revenue Settings > Set Up Salesforce Pricing). The
+  setting has no API, so the Setup page is driven in headless Chromium (Playwright) after a frontdoor login with the
+  run's session; the value is read back after a reload, and a failed switch puts the previous procedure back.
+  Screenshots: `pricing/revenue_settings/`. Rollback switches quotes back to the org's procedure before it deletes
+  the copy, and keeps the copy if it cannot.
 - **Known org difference:** some orgs refuse, at create, the lookup inputs of the copied Price Revision step
   (`ValidStartDate`, `ValidEndDate`, `Region`). The copy drops them and lists each change; check renewal price
   revision in the copy before activating it.
