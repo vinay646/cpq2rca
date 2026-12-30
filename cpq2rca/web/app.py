@@ -461,6 +461,7 @@ def create_app(runs_dir="runs", password: str | None = None,
                     "pricing_use_copy": "Use the copy for quotes (Revenue Settings)",
                     "pricing_use_original": "Use the org's own procedure for quotes (Revenue Settings)",
                     "pricing_check_revision": "Check the renewal price increase step",
+                    "pricing_check_plans": "Check for procedure plans (instead of Revenue Settings)",
                     "pricing_rollback": "Roll back the pricing",
                     "reconcile": "Reconcile"}
     PRICING_GATED = {"pricing_activate", "pricing_use_copy"}  # only after a passing price test
@@ -692,6 +693,13 @@ def create_app(runs_dir="runs", password: str | None = None,
                         to = {"pricing_use_copy": "copy", "pricing_use_original": "base"}.get(action)
                         r = pricing_load.revenue_settings(conn, base, to)
                         job["log"].append(f"Quotes used: {r.get('before')}; now: {r.get('after')}")
+                        job["log"] += [f"error: {e}" for e in r["errors"]]
+                    elif action == "pricing_check_plans":
+                        r = pricing_load.procedure_plans(conn, base)
+                        for obj, i in r["objects"].items():
+                            job["log"].append(f"{obj}: " + (f"available, {i.get('records')} record(s)"
+                                                            if i.get("available") else "not in this org"))
+                        job["log"].append(r["verdict"])
                         job["log"] += [f"error: {e}" for e in r["errors"]]
                     elif action == "pricing_check_revision":
                         r = pricing_load.revision_check(conn, base)

@@ -196,6 +196,9 @@ def steps(run_dir: Path, analysis: dict) -> list[dict]:
                 if r_plan else f"{nr} CPQ product rule / option constraint record(s) to translate.")
         if r_last and r_last.get("action") == "rollback":
             summ += f" Rolled back {r_last['at'][:10]}."
+        if (r_plan or {}).get("warnings"):
+            summ += (f" {len(r_plan['warnings'])} model(s) merge more than 5 bundles that share component products:"
+                     " test those in the configurator first.")
         nxt = "Plan, read the translation, then create the constraint models in Revenue Cloud."
     out.append({"key": "rules", "title": "Product rules (Revenue Cloud constraint models)", "status": st,
                 "summary": summ, "next": nxt, "links": links})

@@ -392,3 +392,71 @@ def test_rollback_keeps_the_copy_when_revenue_settings_cannot_be_read(work, monk
     assert rb["deleted"] == {} and "not deleted" in rb["errors"][0]["error"]
     assert any(p["ours"] for p in pricing_load.procedures(conn))  # the copy is still there
     assert conn.query_all("PriceAdjustmentTier", ["Id"])  # and nothing else was touched
+
+
+def test_decimal_tier_bounds_are_left_for_manual_rebuild(work):
+    """CPQ upper bounds are exclusive, Revenue Cloud's inclusive: whole numbers convert (upper - 1), decimal
+    quantities would overlap at the shared bound, so such a schedule is not created but listed with the reason."""
+    tiers = json.loads((work / "extract" / "SBQQ__DiscountTier__c.json").read_text())
+    vol = next(s for s in json.loads((work / "extract" / "SBQQ__DiscountSchedule__c.json").read_text())
+               if s["Name"] == "API Calls Volume")
+    mine = [t for t in tiers if t["SBQQ__Schedule__c"] == vol["Id"]]
+    mine[0]["SBQQ__UpperBound__c"] = 99.5
+    mine[1]["SBQQ__LowerBound__c"] = 99.5
+    (work / "extract" / "SBQQ__DiscountTier__c.json").write_text(json.dumps(tiers))
+    tr = pricing_load.translate(Dataset(work))
+    assert "API Calls Volume" not in {x["name"] for x in tr["schedules"]}
+    why = next(x["reason"] for x in tr["skipped"] if x["source"] == "Discount schedule API Calls Volume")
+    assert "decimal tier bounds (e.g. 99.5)" in why and "by hand" in why
+    assert "User Slab Pricing" in {x["name"] for x in tr["schedules"]}  # whole-number schedules unchanged
+
+
+def test_field_access_retried_while_a_new_field_is_not_visible_yet(tmp_path, monkeypatch):
+    """Right after a field is created Salesforce can refuse its FieldPermissions for a moment: retried, then fine."""
+    from cpq2rca import context_load
+
+    monkeypatch.setattr(context_load, "PERM_PAUSE", 0)
+    calls = []
+
+    class Org:
+        def describe_fields(self, obj):
+            return {"Id", "Name", "ParentId", "Field", "PermissionSetId", "AssigneeId"}
+
+        def query_all(self, obj, fields, where=""):
+            return [{"Id": "0PS1", "Name": context_load.PERMSET}] if obj == "PermissionSet" else []
+
+        def create(self, obj, recs):
+            if obj == "FieldPermissions":
+                calls.append(len(recs))
+                if len(calls) < 3:  # refused twice, as while the metadata cache lags
+                    return [{"success": False, "errors": [{"message": "bad value for restricted picklist field"}]}
+                            for _ in recs]
+            return [{"success": True, "id": "x"} for _ in recs]
+
+    res = {"created": [{"type": "CustomField", "id": "00N1", "name": "Quote.X__c"}], "reused": [], "errors": []}
+    monkeypatch.setattr(context_load, "_user_id", lambda conn: None)
+    context_load._ensure_access(Org(), ["Quote.X__c", "Order.X__c"], res)
+    assert calls == [2, 2, 2] and res["errors"] == []
+    calls.clear()
+    res = {"created": [], "reused": [], "errors": []}  # no new field: a refusal is a real error, not retried
+    context_load._ensure_access(Org(), ["Quote.X__c"], res)
+    assert calls == [1] and len(res["errors"]) == 1
+
+
+def test_procedure_plan_probe_is_read_only(work, tmp_path):
+    """Are procedure plans (records, an API) available instead of the Revenue Settings page (no API)?"""
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    before = {f.name: f.read_text() for f in org.glob("*.json")}
+    r = pricing_load.procedure_plans(conn, work)
+    assert not r["objects"]["ProcedurePlanDefinition"]["available"] and "not available" in r["verdict"]
+    assert {f.name: f.read_text() for f in org.glob("*.json")} == before  # nothing written to the org
+    (org / "ProcedurePlanDefinition.json").write_text(json.dumps([{"Id": "1pd1", "DeveloperName": "Quote_Plan",
+                                                                    "PrimaryObject": "Quote"}]))
+    (org / "ProcedurePlanOption.json").write_text(json.dumps([{"Id": "1po1", "ProcedurePlanSectionId": "1ps1",
+                                                                "ExpressionSetApiName": "Some_Pricing"}]))
+    r = pricing_load.procedure_plans(conn, work)
+    d = r["objects"]["ProcedurePlanDefinition"]
+    assert d["available"] and d["records"] == 1 and {"DeveloperName", "PrimaryObject"} <= set(d["fields"])
+    assert "1 procedure plan(s) set up" in r["verdict"] and not r["uses_our_copy"]
+    assert json.loads((work / "pricing" / "procedure_plans.json").read_text())["verdict"] == r["verdict"]

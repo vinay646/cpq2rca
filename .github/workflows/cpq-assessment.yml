@@ -31,9 +31,9 @@ on:
         options: [none, apply, rollback]
         default: none
       pricing_action:
-        description: "Pricing in the Revenue Cloud org: inspect (read-only), apply (CREATES tiers + procedure copy), test (prices sample lines), activate / deactivate (the copy's version), use-copy / use-original (Revenue Settings: which procedure quotes use), settings (read it), check-revision (read-only: renewal step in the copy vs the original) or rollback; runs after the product rules step"
+        description: "Pricing in the Revenue Cloud org: inspect (read-only), apply (CREATES tiers + procedure copy), test (prices sample lines), activate / deactivate (the copy's version), use-copy / use-original (Revenue Settings: which procedure quotes use), settings (read it), check-revision (read-only: renewal step in the copy vs the original), check-plans (read-only: are procedure plans available instead of Revenue Settings) or rollback; runs after the product rules step"
         type: choice
-        options: [none, inspect, apply, test, activate, deactivate, use-copy, use-original, settings, check-revision, probe-revision, check-context, rollback]
+        options: [none, inspect, apply, test, activate, deactivate, use-copy, use-original, settings, check-revision, probe-revision, check-context, check-plans, rollback]
         default: none
 
 permissions:
@@ -136,7 +136,7 @@ jobs:
           RUN_NAME: ${{ inputs.run_name }}
           ACTION: ${{ inputs.pricing_action }}
         run: |
-          case "$ACTION" in inspect|apply|test|activate|deactivate|use-copy|use-original|settings|check-revision|probe-revision|check-context|rollback) ;; *) echo "Invalid action"; exit 1;; esac
+          case "$ACTION" in inspect|apply|test|activate|deactivate|use-copy|use-original|settings|check-revision|probe-revision|check-context|check-plans|rollback) ;; *) echo "Invalid action"; exit 1;; esac
           # activate / use-copy are allowed only after a passing price test in this run
           case "$ACTION" in activate|use-copy) cpq2rca pricing test --out "runs/$RUN_NAME" --target sf:rca-target ;; esac
           cpq2rca pricing "$ACTION" --out "runs/$RUN_NAME" --target sf:rca-target
