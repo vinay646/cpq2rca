@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block title %}Connect orgs{% endblock %}{% block body %}
+{% if busy %}<meta http-equiv="refresh" content="3">{% endif %}
+<h1>Connect orgs</h1>
+<div class="sub">Connect the CPQ org you migrate from and the Revenue Cloud org you migrate to, check both, then start a
+rehearsal. Connections are saved on this computer only ({{ store }}, readable by your user); tokens are never shown or
+written to a run. Use sandboxes for rehearsals.</div>
+{% for m in get_flashed_messages() %}<div class="card small sev-High">{{ m }}</div>{% endfor %}
+<div class="pair">
+{% for s in slots %}<div class="card">
+<h3 style="margin-top:0">{{ s.title }}
+{% if s.job and s.job.status == 'running' %}<span class="chip next">working</span>
+{% elif s.conn and s.conn.check and s.conn.check.ok %}<span class="chip done">ready</span>
+{% elif s.conn %}<span class="chip warn">check needed</span>{% else %}<span class="chip">not connected</span>{% endif %}</h3>
+{% if s.job %}<p class="small {{ 'sev-High' if s.job.status == 'failed' else '' }}">{{ s.job.message }}</p>{% endif %}
+{% if s.conn %}{% set o = s.conn.org or {} %}
+<p class="small"><b>{{ o.name or 'Org' }}</b> {% if o.sandbox %}<span class="chip">sandbox</span>{% elif o.org_id %}<span class="chip warn">production</span>{% endif %}<br>
+{{ o.instance_url }}<br>User: {{ o.user or '-' }} &middot; via {{ {'sfdx': 'SFDX auth URL', 'sf': 'Salesforce CLI ' ~ (s.conn.alias or '')}[s.conn.method] }}</p>
+{% if s.conn.check %}<table class="small">{% for c in s.conn.check.checks %}<tr><td>{% if c.ok %}<span style="color:#1f8a4c">&#10003;</span>{% else %}<span class="sev-High">&#10007;</span>{% endif %}</td><td>{{ c.label }}</td><td class="muted">{{ c.note }}</td></tr>{% endfor %}</table>
+<p class="small muted">Checked {{ s.conn.check.at|nicedate }} (read-only)</p>{% endif %}
+<form method="post" action="{{ url_for('orgs_check', slot=s.key) }}" class="inline"><button>Check again</button></form>
+<form method="post" action="{{ url_for('orgs_forget', slot=s.key) }}" class="inline" onsubmit="return confirm('Remove this connection from this computer?')"><button class="warnbtn">Forget</button></form>
+<details><summary class="small">Connect a different org</summary>{% endif %}
+<p class="small"><b>Log in with Salesforce</b> (opens the login page in this computer's browser{% if not sf %}; needs the Salesforce CLI, not found{% endif %})</p>
+<form method="post" action="{{ url_for('orgs_connect', slot=s.key) }}"><input type="hidden" name="method" value="browser">
+<select name="env" onchange="this.form.domain.hidden=this.value!=='custom'"><option value="sandbox">Sandbox</option><option value="production">Production / Developer</option><option value="custom">My Domain</option></select>
+<input name="domain" placeholder="acme--uat.sandbox.my.salesforce.com" hidden> <button {{ 'disabled' if not sf }}>Log in</button></form>
+<p class="small"><b>Or paste an SFDX auth URL</b> (the same value as your GitHub secret{{ ' SFDX_AUTH_URL' if s.key == 'cpq' else ' SFDX_AUTH_URL_RCA' }})</p>
+<form method="post" action="{{ url_for('orgs_connect', slot=s.key) }}"><input type="hidden" name="method" value="sfdx">
+<input name="auth_url" type="password" autocomplete="off" placeholder="force://..." style="width:70%"> <button>Connect</button></form>
+{% if aliases %}<p class="small"><b>Or use an org the Salesforce CLI is logged in to</b></p>
+<form method="post" action="{{ url_for('orgs_connect', slot=s.key) }}"><input type="hidden" name="method" value="sf">
+<select name="alias">{% for a in aliases %}<option>{{ a }}</option>{% endfor %}</select> <button>Use</button></form>{% endif %}
+{% if s.conn %}</details>{% endif %}
+</div>{% endfor %}
+</div>
+{% set ready = slots[0].conn and slots[0].conn.check and slots[0].conn.check.ok and slots[1].conn and slots[1].conn.check and slots[1].conn.check.ok %}
+<div class="card"><h3 style="margin-top:0">Start a rehearsal</h3>
+<p class="small">Extracts and assesses the CPQ org (read-only), then opens Migration steps with the Revenue Cloud org
+already chosen. Every step that changes the Revenue Cloud org asks you to confirm, and rollback removes what the tool created.</p>
+<form method="post" action="{{ url_for('start_run') }}"><input type="hidden" name="source" value="conn"><input type="hidden" name="rehearsal" value="1">
+<input name="name" placeholder="rehearsal-1" style="width:40%"> <button {{ '' if ready else 'disabled' }}>Extract CPQ and start</button>
+{% if not ready %}<span class="small muted">Connect and check both orgs first.</span>{% endif %}</form></div>
+{% endblock %}

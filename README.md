@@ -59,6 +59,22 @@ The user needs read access to the SBQQ (and optional sbaa) objects. Only describ
 **View Setup and Configuration**; without it that part is reported as incomplete and the rest of the run continues.
 Fields that do not exist in the org's CPQ package version are skipped and logged in the manifest.
 
+## Testing with your own orgs in the app
+
+1. Start the app on your computer: `./start-app.sh` (Mac/Linux) or double-click `start-app.cmd` (Windows). The first
+   start installs everything into `.venv`; then it opens http://127.0.0.1:8080.
+2. **Connect orgs** (top right): connect the **CPQ org (source)** and the **Revenue Cloud org (target)**, each by
+   - **Log in with Salesforce**: opens Salesforce's login page in your browser (needs the Salesforce CLI `sf`), or
+   - pasting the **SFDX auth URL** (the same value as the GitHub secrets `SFDX_AUTH_URL` / `SFDX_AUTH_URL_RCA`), or
+   - an org the Salesforce CLI is already logged in to.
+
+   Each org gets a read-only check: login, sandbox or production, CPQ objects readable (source) or Revenue Cloud
+   objects present (target), and whether Revenue Settings can be switched from the app.
+3. **Start a rehearsal**: extracts the CPQ org and opens Migration steps with the Revenue Cloud org already chosen.
+
+Connections are saved in `~/.cpq2rca/connections.json` (readable by your user only; `CPQ2RCA_HOME` moves it), never
+in a run folder; **Forget** removes one. The page is not available to testers in tester mode.
+
 ## Pricing in the web UI
 
 Migration steps → Pricing walks through four stages, each shown with its state:

@@ -8,6 +8,7 @@
 <select name="kind" onchange="document.getElementById('alias').hidden=this.value!=='sf'">
 <option value="practice">Practice org (offline, safe to try everything)</option>
 {% if viewer %}<option value="org">My connected Salesforce org</option>{% endif %}
+{% if is_admin and rca_conn %}<option value="conn" {{ 'selected' if target and target.kind == 'conn' }}>Connected Revenue Cloud org ({{ (rca_conn.org or {}).name or 'Connect orgs page' }})</option>{% endif %}
 {% if is_admin %}<option value="sf">Salesforce CLI alias on this computer</option>{% endif %}
 </select> <input id="alias" name="alias" placeholder="e.g. rca" hidden> <button>{{ 'Change' if target else 'Use this org' }}</button></form>
 <p class="small muted">Plan, check and reconcile only read the org. Create and roll back change it, and ask you to confirm first.
