@@ -87,6 +87,14 @@ def field_tabs(r: dict) -> list[dict]:
 REVIEW_KEYS = {"assess", "approvals"}
 
 
+def _short_home(p: Path) -> str:
+    """A path under the user's home folder shown as ~/... (no user names on screen)."""
+    try:
+        return str(Path("~") / Path(p).resolve().relative_to(Path.home().resolve()))
+    except ValueError:
+        return str(p)
+
+
 def reviews(base: Path) -> dict:
     try:
         return json.loads((base / "reviews.json").read_text()) if (base / "reviews.json").exists() else {}
@@ -164,7 +172,7 @@ def create_app(runs_dir="runs", password: str | None = None,
             return Response("Login required", 401, {"WWW-Authenticate": 'Basic realm="cpq2rca", charset="UTF-8"'})
         return None
 
-    PUBLIC = {"home", "logo", "static", "connect", "oauth_callback", "admin_login"}
+    PUBLIC = {"home", "logo", "static", "connect", "oauth_callback", "admin_login", "guide", "guide_docx"}
 
     @app.before_request
     def require_identity():
@@ -418,7 +426,8 @@ def create_app(runs_dir="runs", password: str | None = None,
         st = steps_mod.steps(run_path(name), r)
         done = sum(1 for x in st if x["status"] == steps_mod.DONE)
         return render_template("steps.html", name=name, r=r, s=r["summary"], steps=st, done=done,
-                               target=read_target(name), action=read_action(name), ACTIONS=STEP_ACTIONS)
+                               target=read_target(name), action=read_action(name), ACTIONS=STEP_ACTIONS,
+                               GUIDE=__import__("cpq2rca.user_guide", fromlist=["ANCHORS"]).ANCHORS)
 
     # ------------------------------------------------- step actions against the Revenue Cloud org
     STEP_ACTIONS = {"resolve": "Check the Revenue Cloud org", "catalog_plan": "Plan the catalog load",
@@ -846,6 +855,19 @@ def create_app(runs_dir="runs", password: str | None = None,
                 ORG_JOBS[slot] = {"status": "failed", "message": str(e)[:400]}
         threading.Thread(target=work, daemon=True).start()
 
+    @app.route("/guide")
+    def guide():
+        from .. import user_guide
+        return render_template("guide.html", parts=user_guide.PARTS, fmt=user_guide.html)
+
+    @app.route("/guide.docx")
+    def guide_docx():
+        import tempfile
+
+        from .. import user_guide
+        p = user_guide.write_docx(Path(tempfile.mkdtemp()) / "CPQ2RCA_User_Guide.docx")
+        return send_file(p, as_attachment=True, download_name="CPQ2RCA_User_Guide.docx")
+
     @app.route("/orgs")
     def orgs_page():
         admin_only()
@@ -854,7 +876,7 @@ def create_app(runs_dir="runs", password: str | None = None,
         return render_template("orgs.html", slots=slots, sf=bool(org_connections.sf_cli()),
                                aliases=org_connections.sf_aliases() if org_connections.sf_cli() else [],
                                busy=any((s["job"] or {}).get("status") == "running" for s in slots),
-                               store=str(org_connections.home()))
+                               store=_short_home(org_connections.home()))
 
     @app.post("/orgs/<slot>/connect")
     def orgs_connect(slot):

@@ -59,6 +59,12 @@ The user needs read access to the SBQQ (and optional sbaa) objects. Only describ
 **View Setup and Configuration**; without it that part is reported as incomplete and the rest of the run continues.
 Fields that do not exist in the org's CPQ package version are skipped and logged in the manifest.
 
+## Step-by-step guide
+
+Click **Guide** (top right of the app) for the step-by-step guide with screenshots, or **Download as Word** on
+that page. Every step on Migration steps has a **How to do this step** link to its part of the guide. The content is in
+`cpq2rca/user_guide.py`; screenshots in `cpq2rca/web/static/guide/` come from the synthetic sample org.
+
 ## Guided order in the app
 
 Opening a run takes you to **Migration steps**. Its **Do this next** box names the one step to work on now. The steps
