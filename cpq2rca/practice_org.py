@@ -78,11 +78,52 @@ def create(run_dir: Path) -> Path:
         (d / f"{obj}.json").write_text(json.dumps(recs, indent=1))
     (d / "_fields.json").write_text(json.dumps(fields))
     _seed_pricing_procedure(d)
+    _seed_context(d)
     (d / "PricingRecipe.json").write_text(json.dumps([{"Id": "12GPRACTICE0001", "DeveloperName": "NGPDefaultRecipe",
                                                         "IsActive": True}]))
     (d / "_org.json").write_text(json.dumps({"org_id": "00DPRACTICE", "org_name": "Practice Revenue Cloud org",
                                              "edition": "Practice (offline)", "is_sandbox": True}))
     return d
+
+
+def _seed_context(d: Path) -> None:
+    """The sales transaction context the pricing procedure uses: two nodes, the quote and order mappings, the
+    header EmployeeCount attribute with no field behind it (as in the live org)."""
+    v = "11XPRACTICE0001"
+    seed = {
+        "ContextDefinitionVersion": [{"Id": v, "ContextDefinitionId": "11OPRACTICE0001", "IsActive": True}],
+        "ContextNode": [{"Id": "11oPRACTICE0001", "Title": "SalesTransaction", "ContextDefinitionVersionId": v},
+                        {"Id": "11oPRACTICE0002", "Title": "SalesTransactionItem", "ContextDefinitionVersionId": v}],
+        "ContextMapping": [{"Id": "11jPRACTICE0001", "Title": "QuoteEntitiesMapping", "ContextDefinitionVersionId": v,
+                            "IsDefault": True},
+                           {"Id": "11jPRACTICE0002", "Title": "OrderEntitiesMapping", "ContextDefinitionVersionId": v,
+                            "IsDefault": False}],
+        "ContextNodeMapping": [
+            {"Id": f"11bPRACTICE000{i}", "ContextMappingId": m, "ContextNodeId": n, "Object": o}
+            for i, (m, n, o) in enumerate([("11jPRACTICE0001", "11oPRACTICE0001", "Quote"),
+                                           ("11jPRACTICE0001", "11oPRACTICE0002", "QuoteLineItem"),
+                                           ("11jPRACTICE0002", "11oPRACTICE0001", "Order"),
+                                           ("11jPRACTICE0002", "11oPRACTICE0002", "OrderItem")], 1)],
+        "ContextAttribute": [{"Id": "11nPRACTICE0001", "Title": "EmployeeCount", "ContextNodeId": "11oPRACTICE0001",
+                              "DataType": "NUMBER"},
+                             {"Id": "11nPRACTICE0002", "Title": "Product", "ContextNodeId": "11oPRACTICE0002",
+                              "DataType": "LOOKUP"}],
+        "ContextTag": [{"Id": "11kPRACTICE0001", "Title": "EmployeeCount", "ContextAttributeId": "11nPRACTICE0001"},
+                       {"Id": "11kPRACTICE0002", "Title": "Product", "ContextAttributeId": "11nPRACTICE0002"}],
+        "ContextAttributeMapping": [{"Id": "11RPRACTICE0001", "ContextNodeMappingId": "11bPRACTICE0001",
+                                     "ContextAttributeId": "11nPRACTICE0001",
+                                     "ContextInputAttributeName": "EmployeeCount"}],
+        "ContextAttrHydrationDetail": [],
+        "PermissionSet": [], "FieldPermissions": [], "PermissionSetAssignment": [],
+    }
+    for obj, recs in seed.items():
+        (d / f"{obj}.json").write_text(json.dumps(recs, indent=1))
+    fields = json.loads((d / "_fields.json").read_text())
+    fields.update({"ContextAttrHydrationDetail": ["Id", "ContextAttributeMappingId", "QueryAttribute", "ObjectName",
+                                                  "ParentHydrationDetailId"],
+                   "PermissionSet": ["Id", "Name", "Label"], "FieldPermissions": ["Id", "ParentId", "Field"],
+                   "PermissionSetAssignment": ["Id", "PermissionSetId", "AssigneeId"]})
+    (d / "_fields.json").write_text(json.dumps(fields))
 
 
 def _seed_pricing_procedure(d: Path) -> None:

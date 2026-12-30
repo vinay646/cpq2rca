@@ -75,7 +75,12 @@ def test_create_and_rollback(work):
     catalog_load.rollback(conn, work)
     after = {f.name: json.loads(f.read_text()) for f in org.glob("*.json") if not f.name.startswith("_actions")}
     changed = {k for k in before if before[k] != after.get(k)}
-    assert changed == {"PriceAdjustmentSchedule.json"}  # only the Standard schedule's IsActive flag
+    # the Standard schedule's IsActive flag, and context additions kept on purpose (Salesforce blocks deleting
+    # from an active context)
+    kept = {"ContextAttribute.json", "ContextTag.json", "ContextAttributeMapping.json",
+            "ContextAttrHydrationDetail.json", "PermissionSet.json", "FieldPermissions.json",
+            "PermissionSetAssignment.json", "_fields.json"}
+    assert changed - kept == {"PriceAdjustmentSchedule.json"}
 
 
 def test_needs_catalog_first(work):
@@ -229,8 +234,9 @@ def test_lookup_rule_becomes_a_decision_table(work):
     assert t["dropped"] == ["isVersioned"]  # refused on API 62.0 (live)
     assert t["skipped_rows"] == 1 and t["banded"]  # the product that is not in Revenue Cloud
     assert t["matched"] == ["Employee_Count__c -> EmployeeCount (same name in the pricing context)"]
-    assert t["inputs"] == ["MinEmployees GreaterOrEqual EmployeeCount", "Product Equals Product",
-                           "MinEmployeesBelow LessThan EmployeeCount"]
+    assert t["inputs"] == ["MinEmployees GreaterOrEqual EmployeeCount (SalesTransaction)",
+                           "Product Equals Product (SalesTransactionItem)",
+                           "MinEmployeesBelow LessThan EmployeeCount (SalesTransaction)"]
     rows = list(csv.DictReader((work / "pricing" / "CPQ2RCA_Lookup_1.csv").open()))
     core = sorted((int(x["MinEmployees"]), int(float(x["MinEmployeesBelow"])), x["Discount"]) for x in rows
                   if x["Product"] != rows[-1]["Product"] or len({y["Product"] for y in rows}) == 1)
@@ -323,3 +329,51 @@ def test_context_check_lists_rule_fields(work):
     assert "SBQQ__ProductCode__c" in by and by["SBQQ__ProductCode__c"]["tag"] == "ItemProductCode"
     assert by["SBQQ__ProductCode__c"]["how"] == "built-in"
     assert any(x["custom"] for x in r["fields"])  # e.g. Employee_Count__c from the live-like rule
+
+
+def _line_level_employee_count(work):
+    """As in the live CPQ org: Employee_Count__c is a number on the quote line."""
+    f = work / "extract" / "_schema.json"
+    s = json.loads(f.read_text()) if f.exists() else {}
+    s.setdefault("SBQQ__QuoteLine__c", []).append({"name": "Employee_Count__c", "label": "Employee Count",
+                                                   "type": "double", "custom": True, "formula": False})
+    f.write_text(json.dumps(s))
+
+
+def test_line_field_is_not_matched_to_the_header_by_name(work):
+    add_live_like_lookup(work)
+    _line_level_employee_count(work)
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    catalog_load.apply(conn, Dataset(work), work)
+    r = pricing_load.apply_procedure(conn, Dataset(work), work)
+    assert not any(t.get("rule") == "Employee tier discount" and t.get("id") for t in r["tables"])
+    assert any("other level" in s["reason"] for s in r["skipped"])
+
+
+def test_context_apply_adds_the_field_attribute_tag_and_bindings(work):
+    from cpq2rca import context_load
+    add_live_like_lookup(work)
+    _line_level_employee_count(work)
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    catalog_load.apply(conn, Dataset(work), work)
+    cx = context_load.apply(conn, Dataset(work), work)
+    assert cx["errors"] == [] and cx["tags"]["Employee_Count__c"] == "Employee_Count__c"
+    lv = {x["field"]: x["level"] for x in cx["fields"]}
+    assert lv["Employee_Count__c"] == "line"
+    made = {c["type"] for c in cx["created"]}
+    assert made >= {"CustomField", "ContextAttribute", "ContextTag", "ContextBinding", "PermissionSet"}
+    assert "Employee_Count__c" in conn.describe_fields("QuoteLineItem") and \
+        "Employee_Count__c" in conn.describe_fields("OrderItem")
+    hyd = {(h["ObjectName"], h["QueryAttribute"]) for h in conn.query_all(
+        "ContextAttrHydrationDetail", ["ObjectName", "QueryAttribute"])}
+    assert {("QuoteLineItem", "Employee_Count__c"), ("OrderItem", "Employee_Count__c")} <= hyd
+    again = context_load.apply(conn, Dataset(work), work)  # a rehearsal runs it again: nothing new
+    assert again["errors"] == [] and again["created"] == [] and len(again["reused"]) >= 6
+    # the procedure now reads the line field (exact name, line level), not the header EmployeeCount
+    r = pricing_load.apply_procedure(conn, Dataset(work), work)
+    t = next(x for x in r["tables"] if x["rule"] == "Employee tier discount")
+    assert t["id"] and any(c.endswith("Employee_Count__c (SalesTransactionItem)") for c in t["inputs"])
+    rb = pricing_load.rollback(conn, work)
+    assert rb["errors"] == [] and rb["context_kept"]  # kept: Salesforce blocks deleting from an active context

@@ -288,6 +288,13 @@ def main(argv=None):
                 r = pricing_load.apply(conn, Dataset(out), out, args.target)
                 print(f"Pricing apply: created {r['created']} | schedules {r['schedules']} | refreshed "
                       f"{r['refreshed']} | errors {len(r['errors'])}")
+                cx = r.get("context") or {}
+                if cx:
+                    print(f"  context: fields {[(x['field'], x['level']) for x in cx.get('fields') or []]} created "
+                          f"{[c.get('type') + ' ' + c.get('name', '') for c in cx.get('created') or []]} reused "
+                          f"{len(cx.get('reused') or [])} skipped {cx.get('skipped')} tags {cx.get('tags')}")
+                    for x in cx.get("notes") or []:
+                        print(f"  context note: {x}")
                 pr = r.get("procedure") or {}
                 if pr:
                     print(f"  procedure copy of {pr.get('base')} (inactive), rules inserted before "
@@ -307,6 +314,8 @@ def main(argv=None):
             else:
                 r = pricing_load.rollback(conn, out, args.target)
                 print(f"Pricing rollback: deleted {r['deleted']} | errors {len(r['errors'])}")
+                for x in r.get("context_kept") or []:
+                    print(f"  context: {x}")
             for (obj, msg), n in Counter((e["object"], e["error"]) for e in r["errors"]).most_common(10):
                 print(f"  error ({n}x) {obj}: {msg[:300]}")
         return

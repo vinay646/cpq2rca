@@ -339,6 +339,16 @@ cpq2rca pricing rollback --out runs/<run> --target sf:<rca-org-alias>
 - **Activate:** `cpq2rca pricing activate|deactivate --target ...` (workflow `pricing_action`) switches the copy's
   version on or off. Quotes use it only once Revenue Settings (or a procedure plan) names it. The price test leaves
   an already active copy active; rollback deactivates before deleting.
+- **Custom fields in the pricing context:** pricing apply first adds every custom CPQ field the price rules read
+  (conditions, formulas, lookup inputs), at the same level as in CPQ: the field on Quote + Order or QuoteLineItem +
+  OrderItem (Tooling API; read/edit through the permission set `CPQ2RCA_Migrated_Fields`, assigned to the running
+  user — assign it to sales users too and add the field to the quote line editor), an attribute and tag of the same
+  name on the pricing context, and the bindings in QuoteEntitiesMapping and OrderEntitiesMapping (one row at a time:
+  a whole-mapping PATCH drops sibling bindings). A custom field resolves only to a context attribute of exactly its
+  name at the same level; a same-name match on the other level (a quote-line field vs a header attribute) is
+  refused. Rollback keeps these additions (Salesforce blocks deleting from an active context, and the context cannot
+  be deactivated while the org's procedure uses it); apply reuses them. `pricing check-context` reports, read-only,
+  each field's tag, level and the quote field that fills it.
 - **Revenue Settings:** `cpq2rca pricing use-copy|use-original|settings --target ...` (workflow `pricing_action`)
   sets or reads the procedure quotes and orders use (Setup > Revenue Settings > Set Up Salesforce Pricing). The
   setting has no API, so the Setup page is driven in headless Chromium (Playwright) after a frontdoor login with the

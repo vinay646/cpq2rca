@@ -122,6 +122,45 @@ class FolderConnector(Connector):
         dt = "connect/business-rules/decision-table"
         if path.startswith(("tooling/sobjects/DecisionTable", dt)):
             return self._decision_table(method, path, body)
+        if path == "tooling/sobjects/CustomField" and method == "POST":
+            obj, fld = body["FullName"].split(".", 1)
+            fields = json.loads((self.folder / "_fields.json").read_text())
+            if fld in fields.get(obj, []):
+                raise RuntimeError("Salesforce API error 400: DUPLICATE_DEVELOPER_NAME")
+            fields.setdefault(obj, ["Id"]).append(fld)
+            (self.folder / "_fields.json").write_text(json.dumps(fields))
+            self._add("_custom_fields", {"Id": f"00NF{uuid.uuid4().hex[:11]}", **body})
+            return {"id": self._safe("_custom_fields")[-1]["Id"], "success": True}
+        if path == "chatter/users/me":
+            return {"id": "005PRACTICE0001"}
+        if path.startswith("connect/context-nodes/") and path.endswith("/context-attributes") and method == "POST":
+            node = path.split("/")[2]
+            out = []
+            for a in body["contextAttributes"]:
+                if not a["name"].endswith("__c"):
+                    raise RuntimeError("Salesforce API error 400: custom attributes must end in __c")
+                aid = f"11nF{uuid.uuid4().hex[:11]}"
+                self._add("ContextAttribute", {"Id": aid, "Title": a["name"], "ContextNodeId": node,
+                                               "DataType": a.get("dataType")})
+                out.append({"contextAttributeId": aid, "name": a["name"]})
+            return {"contextAttributes": out}
+        if path.startswith("connect/context-definitions/") and path.endswith("/context-tags") and method == "POST":
+            for t in body["contextTags"]:
+                if any(x.get("Title") == t["name"] for x in self._safe("ContextTag")):
+                    raise RuntimeError("Salesforce API error 400: DUPLICATE_VALUE Tag name already exists")
+                self._add("ContextTag", {"Id": f"11kF{uuid.uuid4().hex[:11]}", "Title": t["name"],
+                                         "ContextAttributeId": t["contextAttributeId"]})
+            return {"success": True}
+        if path.startswith("connect/context-definitions/") and self._safe("ContextNode"):
+            nodes = [{"name": n["Title"], "attributes": [{"name": a["Title"]} for a in self._safe("ContextAttribute")
+                                                         if a.get("ContextNodeId") == n["Id"]]}
+                     for n in self._safe("ContextNode")]
+            if nodes and nodes[1]["attributes"] and len(nodes[1]["attributes"]) < 6:  # standard line attributes too
+                nodes[1]["attributes"] += [{"name": x} for x in ("ItemProductCode", "LineItemQuantity",
+                                                                 "ItemDiscountPercentage", "NetUnitPrice")]
+            return {"developerName": "RLM_SalesTransactionContext", "contextDefinitionVersionList": [{
+                "contextNodes": nodes,
+                "contextMappings": [{"name": "QuoteEntitiesMapping", "contextMappingId": "11jPRACTICE0001"}]}]}
         if path.startswith("connect/context-definitions/"):
             return {"developerName": "RLM_SalesTransactionContext", "contextDefinitionVersionList": [{"contextNodes": [
                 {"name": "SalesTransaction", "attributes": [{"name": "EmployeeCount"}, {"name": "Account"}]},
