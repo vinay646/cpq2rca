@@ -133,7 +133,7 @@ def test_procedure_copy_with_price_rules(work):
     assert added["Large customer discount"]["formula"] == "IF(EmployeeCount >= 500, 10, 5)"
     skipped = {s["rule"]: s["reason"] for s in r["skipped"]}
     assert "Account_Industry__c" in skipped["Education sector discount"]  # no tag for a custom quote field
-    assert "only the line discount" in skipped["Regional price uplift"]
+    assert "only a line discount or a line price" in skipped["Regional price uplift"]
     body = json.loads((org / f"_es_{r['created']['id']}.json").read_text())
     v = body["versions"][0]
     assert body["description"].startswith("cpq2rca:") and v["enabled"] is False  # left inactive
@@ -250,3 +250,24 @@ def test_lookup_rule_becomes_a_decision_table(work):
     assert rb["errors"] == [] and rb["deleted"]["DecisionTable"] == 1
     assert json.loads((org / "PricingRecipeTableMapping.json").read_text()) == []
     assert json.loads((org / "_decision_tables.json").read_text()) == []
+
+
+def test_lookup_rule_setting_the_list_price_becomes_override_rows(work):
+    add_live_like_lookup(work)
+    acts = json.loads((work / "extract" / "SBQQ__PriceAction__c.json").read_text())
+    for a in acts:
+        if a["Id"] == "a1VL1":
+            a["SBQQ__Field__c"] = "List Unit Price"
+    (work / "extract" / "SBQQ__PriceAction__c.json").write_text(json.dumps(acts))
+    org = practice_org.create(work)
+    conn = FolderConnector(org)
+    catalog_load.apply(conn, Dataset(work), work)
+    r = pricing_load.apply_procedure(conn, Dataset(work), work)
+    assert r["errors"] == [] and "(override)" in next(a["formula"] for a in r["added"]
+                                                       if a["rule"] == "Employee tier discount")
+    rows = list(csv.DictReader((work / "pricing" / "CPQ2RCA_Lookup_1.csv").open()))
+    assert {x["AdjustmentType"] for x in rows} == {"Override"}
+    assert all(x["AdjustmentValue"] == x["Discount"] for x in rows)
+    body = json.loads((org / f"_es_{r['created']['id']}.json").read_text())
+    pam = next(s for s in body["versions"][0]["steps"] if s.get("actionType") == "PriceAdjustmentMatrix")
+    assert "Discount" not in {p["name"] for p in pam["customElement"]["parameters"]}  # no discount written
