@@ -84,3 +84,11 @@ def test_client_overview_and_migration_one_pager(run):
     assert "How your CPQ org works" in page and "Moving to Revenue Cloud at a glance" in page and "Next: Dashboard" in page
     assert c.get("/run/demo/download/How_Your_CPQ_Org_Works.docx").status_code == 200
     assert c.get("/run/demo/download/Migration_At_A_Glance.docx").status_code == 200
+
+
+def test_overview_wording_helpers():
+    from cpq2rca.overview import _n, _name
+
+    assert _name("Starter PKG-START (PKG-START)") == "Starter PKG-START"
+    assert _name("Edge Appliance Kit (BND-EDGE)") == "Edge Appliance Kit (BND-EDGE)"
+    assert _n(1, "month") == "1 month" and _n(12, "month") == "12 months"

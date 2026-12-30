@@ -56,6 +56,13 @@ def _behind(i: dict) -> str:
     return summ
 
 
+def _name(name: str) -> str:
+    """'Starter PKG-START (PKG-START)' -> 'Starter PKG-START': the code once is enough."""
+    import re
+    m = re.match(r"^(.*\S)\s+\(([^()]+)\)$", name or "")
+    return m.group(1) if m and m.group(2) in m.group(1) else name
+
+
 def _active(items, *types):
     return [i for i in items if i.get("active", True) and any(i["type"].startswith(t) for t in types)]
 
@@ -71,7 +78,7 @@ def build(ds, result: dict) -> dict:
     fam = Counter(p.get("Family") or "Other" for p in products)
     kinds = Counter(product_selling_model(p)["selling_model_type"] for p in products)
     subs = kinds.get("TermDefined", 0) + kinds.get("Evergreen", 0)
-    terms = Counter(f"{p.get('SBQQ__SubscriptionTerm__c') or 12} months" for p in products
+    terms = Counter(_n(int(float(p.get("SBQQ__SubscriptionTerm__c") or 12)), "month") for p in products
                     if product_selling_model(p)["selling_model_type"] != "OneTime")
     bundles = _active(items, "Bundle")
     works = []
@@ -85,7 +92,7 @@ def build(ds, result: dict) -> dict:
                  + (f" and {_n(kinds.get('OneTime', 0), 'is', 'are')} sold once." if kinds.get("OneTime") else "."))
     if bundles:
         sell += (f" Customers buy {_n(len(bundles), 'configurable package')} "
-                 f"({_join([b['name'] for b in bundles[:4]])}{' and more' if len(bundles) > 4 else ''}), "
+                 f"({_join([_name(b['name']) for b in bundles[:4]])}{' and more' if len(bundles) > 4 else ''}), "
                  "each with options to choose from.")
     cur = s.get("currencies") or []
     if len(cur) > 1:
@@ -180,7 +187,7 @@ def build(ds, result: dict) -> dict:
                 ("Price Rule", "Product Rule", "Option Constraint", "Discount Schedule", "Block Pricing", "Contracted")):
             continue
         seen.add(k)
-        special.append(f"{i['name']}: {plain(i['summary'])}")
+        special.append(f"{_name(i['name'])}: {plain(i['summary'])}")
     if special:
         works.append({"heading": "What makes this org work the way it does", "bullets": special[:TOP]})
 
@@ -214,7 +221,8 @@ def migration(ds, result: dict) -> list[dict]:
     s = result["summary"]
     ap = s.get("by_approach") or {}
     secs = [{"heading": "In one sentence", "text": (
-        f"Moving this configuration to Revenue Cloud is a {str(s.get('complexity_rating', '')).lower()} project of "
+        f"Moving this configuration to Revenue Cloud is a "
+        f"{ {'low': 'small', 'medium': 'medium-sized', 'high': 'large'}.get(str(s.get('complexity_rating', '')).lower(), 'medium-sized')} project of "
         f"about {round(s.get('effort_days') or 0)} working days, covering {s.get('items', 0)} configuration items.")}]
     secs.append({"heading": "What happens to each item", "table_head": ("Item", "How many"), "table": [
         ("Moves as it is", str(ap.get("Direct", 0))), ("Moves with small changes", str(ap.get("Adapt", 0))),
