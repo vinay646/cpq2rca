@@ -460,3 +460,61 @@ def test_procedure_plan_probe_is_read_only(work, tmp_path):
     assert d["available"] and d["records"] == 1 and {"DeveloperName", "PrimaryObject"} <= set(d["fields"])
     assert "1 procedure plan(s) set up" in r["verdict"] and not r["uses_our_copy"]
     assert json.loads((work / "pricing" / "procedure_plans.json").read_text())["verdict"] == r["verdict"]
+
+
+def _plan_org(tmp_path, plan_decides: bool):
+    """A folder org whose quotes are priced by the procedure its plan names (or always by the org's own)."""
+    org = tmp_path / "planorg"
+    org.mkdir()
+    files = {
+        "ExpressionSet": [{"Id": "9QMbase", "ApiName": "Org_Pricing", "Name": "Org Pricing",
+                           "InterfaceSourceType": "PricingProcedure", "Description": ""},
+                          {"Id": "9QMcopy", "ApiName": "Org_Pricing_CPQ", "Name": "Org Pricing CPQ",
+                           "InterfaceSourceType": "PricingProcedure", "Description": "cpq2rca: copy"}],
+        "ExpressionSetVersion": [{"Id": "9QLbase", "ExpressionSetId": "9QMbase", "IsActive": True},
+                                 {"Id": "9QLcopy", "ExpressionSetId": "9QMcopy", "IsActive": False}],
+        "ExpressionSetDefinition": [{"Id": "9QAbase", "DeveloperName": "Org_Pricing"},
+                                    {"Id": "9QAcopy", "DeveloperName": "Org_Pricing_CPQ"}],
+        "ProcedurePlanOption": [{"Id": "1po1", "ExpressionSetApiName": "Org_Pricing",
+                                 "ExpressionSetDefinitionId": "9QAbase", "ExpressionSetLabel": "Org Pricing",
+                                 "ProcedurePlanSectionId": "1ps1"}],
+        "Pricebook2": [{"Id": "01sSTD", "IsStandard": True}], "Quote": [], "QuoteLineItem": [],
+    }
+    for k, v in files.items():
+        (org / f"{k}.json").write_text(json.dumps(v))
+    (org / "_org.json").write_text(json.dumps({"org_id": "00DPLAN"}))
+
+    class PlanOrg(FolderConnector):
+        def rest(self, method, path, body=None):
+            if path == pricing_load.PLACE_PATH:
+                head, line = (r["record"] for r in body["graph"]["records"])
+                opt = self._load("ProcedurePlanOption")[0]["ExpressionSetApiName"]
+                q = self.create("Quote", [{"Name": head["Name"]}])[0]["id"]
+                net = 90.0 if plan_decides and opt == "Org_Pricing_CPQ" else 100.0
+                self.create("QuoteLineItem", [{"QuoteId": q, "NetUnitPrice": net}])
+                return {"success": True, "requestIdentifier": "x"}
+            return super().rest(method, path, body)
+    return org, PlanOrg(org)
+
+
+@pytest.mark.parametrize("plan_decides", [True, False])
+def test_plan_route_test_tells_who_decides_and_restores(work, tmp_path, monkeypatch, plan_decides):
+    org, conn = _plan_org(tmp_path, plan_decides)
+    monkeypatch.setattr(pricing_load, "PLACE_POLL", 0)
+    line = {"base_net": 100.0, "copy_net": 90.0, "header": {"Pricebook": "01sSTD"},
+            "input": {"Product": "01tP", "PricebookEntry": "01uE", "ProductSellingModel": "0jP1", "Quantity": 1,
+                      "StartDate": "2027-01-01T00:00:00.000Z", "EndDate": "2028-01-01T00:00:00.000Z",
+                      "SellingModelType": "TermDefined"}}
+    monkeypatch.setattr(pricing_load, "test_procedure", lambda c, d, r: {"lines": [line], "errors": []})
+    plan_before = json.loads((org / "ProcedurePlanOption.json").read_text())
+    r = pricing_load.plan_route_test(conn, Dataset(work), work)
+    assert r["errors"] == [], r
+    assert r["plan_decides"] is plan_decides
+    assert (r["quote_a_priced_by"], r["quote_b_priced_by"]) == (
+        ("org procedure", "copy") if plan_decides else ("org procedure", "org procedure"))
+    # everything put back: the plan option, the copy switched off again, no test quotes left
+    assert json.loads((org / "ProcedurePlanOption.json").read_text()) == plan_before and r["restored"] is True
+    assert not next(v for v in json.loads((org / "ExpressionSetVersion.json").read_text())
+                    if v["Id"] == "9QLcopy")["IsActive"]
+    assert json.loads((org / "Quote.json").read_text()) == [] and r["quotes_deleted"] == 2
+    assert json.loads((work / "pricing" / "plan_route_test.json").read_text())["verdict"] == r["verdict"]
