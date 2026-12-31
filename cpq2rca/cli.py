@@ -271,6 +271,9 @@ def main(argv=None):
                   f"{r.get('quote_b_priced_by')}; plan editable {r.get('plan_editable')}, restored {r.get('restored')}, "
                   f"test quotes deleted {r.get('quotes_deleted')}, errors {len(r['errors'])}")
             print(f"  {r.get('verdict', '')}")
+            if r.get("b_over_a") is not None:
+                print(f"  price ratios: B/A {r['b_over_a']}, A / sample price of the org's procedure "
+                      f"{r.get('a_over_test_base')}")
             if r.get("no_field_access"):
                 print(f"  left out, no field access for the API user: {', '.join(r['no_field_access'])}")
             for e in r["errors"]:
