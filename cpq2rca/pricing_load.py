@@ -770,7 +770,8 @@ def plan_route_test(conn, ds, run_dir: Path) -> dict:
         book = next((b["Id"] for b in _q(conn, "Pricebook2", ["Id", "IsStandard"]) or [] if b.get("IsStandard")), None)
     res["expected"] = {"base": pick["base_net"], "copy": pick["copy_net"]}
     was_active = _copy_active(conn, copy["Id"])
-    made, before = [], [{k: o.get(k) for k in want if k != "ProcedurePlanSectionId"} for o in target]
+    made = []
+    before = [{"Id": o["Id"], "ExpressionSetDefinitionId": o.get("ExpressionSetDefinitionId")} for o in target]
     res["plan_before"] = before
     try:
         if not was_active:
@@ -782,9 +783,10 @@ def plan_route_test(conn, ds, run_dir: Path) -> dict:
         qa = _place_quote(conn, f"{QUOTE_PREFIX} A {res['at']}", book, ln, res["no_field_access"])
         made.append(qa)
         res["quote_a"] = _quote_net(conn, qa)
-        change = {"ExpressionSetApiName": copy["ApiName"], "ExpressionSetDefinitionId": defs.get(copy["ApiName"]),
-                  "ExpressionSetLabel": copy.get("Name")}
-        upd = [{"Id": o["Id"], **{k: v for k, v in change.items() if k in want and v}} for o in target]
+        # live: ExpressionSetApiName and ExpressionSetLabel are read-only (they follow the definition)
+        if not defs.get(copy["ApiName"]):
+            raise RuntimeError("the copy's expression set definition was not found")
+        upd = [{"Id": o["Id"], "ExpressionSetDefinitionId": defs[copy["ApiName"]]} for o in target]
         r = conn.update("ProcedurePlanOption", upd)
         bad = [x for x in r if not x.get("success", True)]
         if bad:
@@ -824,14 +826,18 @@ def plan_route_test(conn, ds, run_dir: Path) -> dict:
         return "neither"
     res["quote_a_priced_by"], res["quote_b_priced_by"] = which(res.get("quote_a")), which(res.get("quote_b"))
     a, b = res["quote_a_priced_by"], res["quote_b_priced_by"]
+    if res.get("quote_a") and res.get("quote_b"):  # ratios only (no prices in logs)
+        res["b_over_a"] = round(res["quote_b"] / res["quote_a"], 4)
+        res["a_over_test_base"] = round(res["quote_a"] / float(pick["base_net"]), 4) if pick["base_net"] else None
     if res.get("quote_a") is None or res.get("quote_b") is None:
         res["verdict"] = "Not decided: " + ("; ".join(res["errors"]) or "a quote was not priced")[:300]
-    elif a != b:
+    elif abs(res["quote_a"] - res["quote_b"]) > 0.01:
         res["verdict"] = (f"The procedure plan decides: quote A ({a}) and quote B, with the plan pointing at the "
-                          f"copy ({b}), were priced differently. Switch quotes to the copy through the plan.")
+                          f"copy ({b}), were priced differently (B/A = {res['b_over_a']}). Switch quotes to the copy "
+                          "through the plan.")
         res["plan_decides"] = True
     else:
-        res["verdict"] = (f"The procedure plan is ignored: both quotes were priced by the {a}. Revenue Settings "
+        res["verdict"] = (f"The procedure plan is ignored: both quotes got the same price ({a}). Revenue Settings "
                           "decides which procedure quotes use.")
         res["plan_decides"] = False
     return save()

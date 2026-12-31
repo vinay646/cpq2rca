@@ -488,9 +488,9 @@ def _plan_org(tmp_path, plan_decides: bool):
         def rest(self, method, path, body=None):
             if path == pricing_load.PLACE_PATH:
                 head, line = (r["record"] for r in body["graph"]["records"])
-                opt = self._load("ProcedurePlanOption")[0]["ExpressionSetApiName"]
+                opt = self._load("ProcedurePlanOption")[0]["ExpressionSetDefinitionId"]
                 q = self.create("Quote", [{"Name": head["Name"]}])[0]["id"]
-                net = 90.0 if plan_decides and opt == "Org_Pricing_CPQ" else 100.0
+                net = 90.0 if plan_decides and opt == "9QAcopy" else 100.0
                 self.create("QuoteLineItem", [{"QuoteId": q, "NetUnitPrice": net}])
                 return {"success": True, "requestIdentifier": "x"}
             return super().rest(method, path, body)

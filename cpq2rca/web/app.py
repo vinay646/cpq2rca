@@ -194,7 +194,9 @@ def create_app(runs_dir="runs", password: str | None = None,
         job = JOBS.get(name)
         d = runs / name
         if job and d.is_dir():
-            (d / JOB_FILE).write_text(json.dumps(job, indent=1))
+            tmp = d / f"{JOB_FILE}.tmp"  # readers (the page, a restart) never see a half-written file
+            tmp.write_text(json.dumps(job, indent=1))
+            tmp.replace(d / JOB_FILE)
 
     def read_job(name: str) -> dict | None:
         if name in JOBS:
