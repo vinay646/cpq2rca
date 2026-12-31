@@ -122,7 +122,7 @@ def main(argv=None):
                                        "(plan / apply / rollback / inspect)")
     p.add_argument("action", choices=["plan", "apply", "rollback", "inspect", "test", "activate", "deactivate",
                                       "use-copy", "use-original", "settings", "check-revision", "probe-revision", "check-context",
-                                      "check-plans"])
+                                      "check-plans", "test-plan-route"])
     p.add_argument("--force", action="store_true",
                    help="activate / use-copy even though no passing price test followed the last pricing load")
     p.add_argument("--out", required=True)
@@ -262,6 +262,19 @@ def main(argv=None):
                       f"{x['filled_from']}; field in RCA {x['field_in_rca']}")
             for e in r["errors"]:
                 print(f"  error: {e}")
+            return
+        if args.action == "test-plan-route":  # changes the org for minutes, then restores; prints no prices
+            r = pricing_load.plan_route_test(make_connector(args.target), Dataset(out, use_mapping=True), out)
+            for s in r["steps"]:
+                print(f"  step: {s}")
+            print(f"Plan route test: quote A priced by {r.get('quote_a_priced_by')}, quote B (plan -> copy) priced by "
+                  f"{r.get('quote_b_priced_by')}; plan editable {r.get('plan_editable')}, restored {r.get('restored')}, "
+                  f"test quotes deleted {r.get('quotes_deleted')}, errors {len(r['errors'])}")
+            print(f"  {r.get('verdict', '')}")
+            for e in r["errors"]:
+                print(f"  error: {e}")
+            if any("RESTORE FAILED" in e for e in r["errors"]):
+                raise SystemExit(1)
             return
         if args.action == "check-plans":  # read-only; prints object names, counts and field names, no values
             r = pricing_load.procedure_plans(make_connector(args.target), out)

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import json
+import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -654,6 +655,174 @@ def procedure_plans(conn, run_dir: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "procedure_plans.json").write_text(json.dumps(res, indent=1, default=str))
     return res
+
+
+PLACE_PATH = "connect/rev/sales-transaction/actions/place"
+QUOTE_PREFIX = "CPQ2RCA plan route test"
+
+
+def _place_quote(conn, name: str, pricebook: str, ln: dict) -> str:
+    """One real quote with one line through Place Sales Transaction, priced by whatever the org routes quotes
+    to (Revenue Settings or a procedure plan). Returns the quote id once its line has a net price."""
+    item = {"attributes": {"type": "QuoteLineItem", "method": "POST"}, "QuoteId": "@{refQuote.id}",
+            "Product2Id": ln["Product"], "PricebookEntryId": ln["PricebookEntry"],
+            "ProductSellingModelId": ln["ProductSellingModel"], "Quantity": ln.get("Quantity") or 1,
+            "StartDate": ln["StartDate"][:10]}
+    if ln.get("SellingModelType") != "OneTime":
+        item.update(PeriodBoundary="Anniversary", BillingFrequency="Monthly")
+        if ln.get("EndDate"):
+            item["EndDate"] = ln["EndDate"][:10]
+    body = {"pricingPref": "Force", "catalogRatesPref": "Skip", "taxPref": "Skip",
+            "configurationPref": {"configurationMethod": "Skip"},
+            "graph": {"graphId": "cpq2rcaPlanTest", "records": [
+                {"referenceId": "refQuote", "record": {"attributes": {"type": "Quote", "method": "POST"},
+                                                       "Name": name, "Pricebook2Id": pricebook}},
+                {"referenceId": "refLine", "record": item}]}}
+    r = conn.rest("POST", PLACE_PATH, body) or {}
+    if r.get("success") is False or r.get("errors"):
+        raise RuntimeError(f"place quote: {json.dumps(r.get('errors') or r)[:600]}")
+    end = time.time() + 180  # placing is asynchronous: wait for the quote and its priced line
+    while time.time() < end:
+        qs = [q for q in _q(conn, "Quote", ["Id", "Name"], f"Name = '{name}'") or [] if q.get("Name") == name]
+        if qs:
+            lines = _q(conn, "QuoteLineItem", ["Id", "QuoteId", "NetUnitPrice"], f"QuoteId = '{qs[0]['Id']}'") or []
+            lines = [x for x in lines if x.get("QuoteId") == qs[0]["Id"]]
+            if lines and lines[0].get("NetUnitPrice") is not None:
+                return qs[0]["Id"]
+        time.sleep(PLACE_POLL)
+    raise RuntimeError(f"place quote: no priced quote '{name}' after 3 minutes (response {json.dumps(r)[:300]})")
+
+
+PLACE_POLL = 5
+
+
+def _quote_net(conn, quote_id: str) -> float | None:
+    lines = [x for x in _q(conn, "QuoteLineItem", ["Id", "QuoteId", "NetUnitPrice"], f"QuoteId = '{quote_id}'") or []
+             if x.get("QuoteId") == quote_id]
+    return _num(lines[0].get("NetUnitPrice")) if lines else None
+
+
+def plan_route_test(conn, ds, run_dir: Path) -> dict:
+    """Which decides the procedure real quotes are priced by: the procedure plan or Revenue Settings?
+    CHANGES THE ORG FOR A FEW MINUTES, then puts everything back:
+      1. the price test finds a line the copy prices differently from the org's procedure;
+      2. quote A is placed as the org is set up now;
+      3. the plan option that names the org's procedure is pointed at the copy, quote B is placed;
+      4. always: the plan option is restored, the copy's active state restored, both test quotes deleted.
+    A and B priced differently: the plan decides. Same price: the plan is ignored (Revenue Settings decides)."""
+    res = {"action": "plan route test", "at": _now(), "errors": [], "steps": [], "restored": None,
+           "quotes_deleted": None}
+    out = Path(run_dir) / "pricing"
+    out.mkdir(parents=True, exist_ok=True)
+
+    def save():
+        (out / "plan_route_test.json").write_text(json.dumps(res, indent=1, default=str))
+        return res
+
+    procs = procedures(conn)
+    copy = next((p for p in procs if p["ours"]), None)
+    base = next((p for p in procs if not p["ours"] and p["active_version"]), None)
+    if not copy or not base:
+        res["errors"].append("no procedure copy (run pricing apply first) or no active procedure of the org's own")
+        return save()
+    defs = {d.get("DeveloperName"): d["Id"] for d in _q(conn, "ExpressionSetDefinition", ["Id", "DeveloperName"]) or []}
+    opt_fields = conn.describe_fields("ProcedurePlanOption")
+    want = [f for f in ("Id", "ExpressionSetApiName", "ExpressionSetDefinitionId", "ExpressionSetLabel",
+                        "ProcedurePlanSectionId") if f in opt_fields]
+    opts = conn.query_all("ProcedurePlanOption", want)
+    keys = {base["ApiName"], base["Id"], defs.get(base["ApiName"])} - {None}
+    target = [o for o in opts if {o.get("ExpressionSetApiName"), o.get("ExpressionSetDefinitionId")} & keys]
+    if not target:
+        res["errors"].append("no procedure plan option names the org's active pricing procedure: nothing to test")
+        return save()
+    res["plan_options"] = len(target)
+    res["steps"].append("price test (the org's procedure and the copy, with sample lines)")
+    t = test_procedure(conn, ds, run_dir)
+    pick = next((x for x in t.get("lines") or [] if x.get("base_net") is not None and x.get("copy_net") is not None
+                 and abs(float(x["base_net"]) - float(x["copy_net"])) > 0.01 and _sample_line(x)), None)
+    if not pick:
+        res["errors"].append("no sample line is priced differently by the copy and the org's procedure, so the "
+                             "two cannot be told apart: " + "; ".join(map(str, t.get("errors") or []))[:300])
+        return save()
+    ln, book = _sample_line(pick)
+    if not book:
+        book = next((b["Id"] for b in _q(conn, "Pricebook2", ["Id", "IsStandard"]) or [] if b.get("IsStandard")), None)
+    res["expected"] = {"base": pick["base_net"], "copy": pick["copy_net"]}
+    was_active = _copy_active(conn, copy["Id"])
+    made, before = [], [{k: o.get(k) for k in want if k != "ProcedurePlanSectionId"} for o in target]
+    res["plan_before"] = before
+    try:
+        if not was_active:
+            err = _set_enabled(conn, copy["Id"], True)
+            if err:
+                raise RuntimeError(f"switch the copy on: {err}")
+        res["steps"].append("quote A: as the org is set up now")
+        qa = _place_quote(conn, f"{QUOTE_PREFIX} A {res['at']}", book, ln)
+        made.append(qa)
+        res["quote_a"] = _quote_net(conn, qa)
+        change = {"ExpressionSetApiName": copy["ApiName"], "ExpressionSetDefinitionId": defs.get(copy["ApiName"]),
+                  "ExpressionSetLabel": copy.get("Name")}
+        upd = [{"Id": o["Id"], **{k: v for k, v in change.items() if k in want and v}} for o in target]
+        r = conn.update("ProcedurePlanOption", upd)
+        bad = [x for x in r if not x.get("success", True)]
+        if bad:
+            res["plan_editable"] = False
+            raise RuntimeError(f"point the plan at the copy: {json.dumps(bad[0].get('errors'))[:400]}")
+        res["plan_editable"] = True
+        res["steps"].append("plan option pointed at the copy; quote B")
+        qb = _place_quote(conn, f"{QUOTE_PREFIX} B {res['at']}", book, ln)
+        made.append(qb)
+        res["quote_b"] = _quote_net(conn, qb)
+    except Exception as e:  # noqa: BLE001 - always restore below
+        res["errors"].append(str(e)[:800])
+    finally:
+        if res.get("plan_editable"):
+            r = conn.update("ProcedurePlanOption", before)
+            res["restored"] = all(x.get("success", True) for x in r)
+            if not res["restored"]:
+                res["errors"].append("RESTORE FAILED: set the plan option back by hand to " + json.dumps(before))
+        if not was_active:
+            err = _set_enabled(conn, copy["Id"], False)
+            if err:
+                res["errors"].append(f"switch the copy off again: {err}")
+        left = [q["Id"] for q in _q(conn, "Quote", ["Id", "Name"]) or []
+                if (q.get("Name") or "").startswith(f"{QUOTE_PREFIX} ") and res["at"] in (q.get("Name") or "")]
+        ids = sorted(set(made) | set(left))
+        if ids:
+            r = conn.delete(ids)
+            res["quotes_deleted"] = sum(1 for x in r if x.get("success", True))
+
+    def which(v):
+        if v is None:
+            return "no price"
+        if abs(v - float(pick["copy_net"])) <= 0.01:
+            return "copy"
+        if abs(v - float(pick["base_net"])) <= 0.01:
+            return "org procedure"
+        return "neither"
+    res["quote_a_priced_by"], res["quote_b_priced_by"] = which(res.get("quote_a")), which(res.get("quote_b"))
+    a, b = res["quote_a_priced_by"], res["quote_b_priced_by"]
+    if res.get("quote_a") is None or res.get("quote_b") is None:
+        res["verdict"] = "Not decided: " + ("; ".join(res["errors"]) or "a quote was not priced")[:300]
+    elif a != b:
+        res["verdict"] = (f"The procedure plan decides: quote A ({a}) and quote B, with the plan pointing at the "
+                          f"copy ({b}), were priced differently. Switch quotes to the copy through the plan.")
+        res["plan_decides"] = True
+    else:
+        res["verdict"] = (f"The procedure plan is ignored: both quotes were priced by the {a}. Revenue Settings "
+                          "decides which procedure quotes use.")
+        res["plan_decides"] = False
+    return save()
+
+
+def _sample_line(pick: dict):
+    """The price test's input line for the picked result, as (line, price book id). Only lines without header
+    values (quote-level fields a lookup rule tests) are used: a real quote would not carry those."""
+    ln = pick.get("input") or {}
+    if not ln.get("Product") or not ln.get("PricebookEntry") or pick.get("header", {}).keys() - {
+            "Pricebook", "CurrencyIsoCode"}:
+        return None
+    return ln, (pick.get("header") or {}).get("Pricebook")
 
 
 def inspect(conn) -> dict:
@@ -1358,6 +1527,10 @@ def test_procedure(conn, ds, run_dir: Path) -> dict:
                          "copy": "none" if c is None else ("zero" if not c else "set"), "same": b == c,
                          "waterfall": _waterfall_steps(vals.get("copy", {}).get("PriceWaterFall", {}).get(i))}
                 res["lines"].append({**mt, "line": len(res["lines"]) + 1, "quote": si, "base_net": b,
+                                     "input": {k: sc["lines"][i - 1].get(k) for k in (
+                                         "Product", "ProductCode", "PricebookEntry", "ProductSellingModel",
+                                         "Quantity", "StartDate", "EndDate", "SellingModelType")},
+                                     "header": sc["header"],
                                      "copy_net": c, "list_used": lp, "copy_discount": disc, "shape": shape,
                                      "discount_set": disc is not None and x is not None
                                      and abs(float(disc) - float(x)) < 1e-9, "verdict": verdict})
