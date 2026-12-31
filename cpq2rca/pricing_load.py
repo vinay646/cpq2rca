@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -672,13 +673,21 @@ def _place_quote(conn, name: str, pricebook: str, ln: dict) -> str:
         item.update(PeriodBoundary="Anniversary", BillingFrequency="Monthly")
         if ln.get("EndDate"):
             item["EndDate"] = ln["EndDate"][:10]
-    body = {"pricingPref": "Force", "catalogRatesPref": "Skip", "taxPref": "Skip",
+    body = {"pricingPref": "Force", "catalogRatesPref": "Skip",
             "configurationPref": {"configurationMethod": "Skip"},
             "graph": {"graphId": "cpq2rcaPlanTest", "records": [
                 {"referenceId": "refQuote", "record": {"attributes": {"type": "Quote", "method": "POST"},
                                                        "Name": name, "Pricebook2Id": pricebook}},
                 {"referenceId": "refLine", "record": item}]}}
-    r = conn.rest("POST", PLACE_PATH, body) or {}
+    for _ in range(3):  # options an API version does not know: drop them and send again
+        try:
+            r = conn.rest("POST", PLACE_PATH, body) or {}
+            break
+        except RuntimeError as e:
+            m = re.search(r'Unrecognized field \\?"(\w+)\\?"', str(e))
+            if not m or m.group(1) not in body:
+                raise
+            body.pop(m.group(1))
     if r.get("success") is False or r.get("errors"):
         raise RuntimeError(f"place quote: {json.dumps(r.get('errors') or r)[:600]}")
     end = time.time() + 180  # placing is asynchronous: wait for the quote and its priced line

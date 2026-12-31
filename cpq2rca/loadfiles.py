@@ -118,7 +118,8 @@ class Builder:
 
 
 def _payload(graph_id: str, records: list[dict], pricing: str) -> dict:
-    return {"pricingPref": pricing, "catalogRatesPref": "Skip", "taxPref": "Skip",
+    # taxPref is refused by the API ("Unrecognized field", live test on v68.0)
+    return {"pricingPref": pricing, "catalogRatesPref": "Skip",
             "configurationPref": SKIP_CONFIG, "graph": {"graphId": graph_id, "records": records}}
 
 
