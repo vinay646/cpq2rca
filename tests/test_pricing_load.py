@@ -518,3 +518,29 @@ def test_plan_route_test_tells_who_decides_and_restores(work, tmp_path, monkeypa
                     if v["Id"] == "9QLcopy")["IsActive"]
     assert json.loads((org / "Quote.json").read_text()) == [] and r["quotes_deleted"] == 2
     assert json.loads((work / "pricing" / "plan_route_test.json").read_text())["verdict"] == r["verdict"]
+
+
+def test_place_quote_leaves_out_fields_the_user_cannot_access(tmp_path, monkeypatch):
+    """Live: 'You do not have the access on field QuoteLineItem : ProductSellingModelId'. The selling model comes
+    from the price book entry, so the field is left out and reported; essential fields are never dropped."""
+    org, conn = _plan_org(tmp_path, False)
+    monkeypatch.setattr(pricing_load, "PLACE_POLL", 0)
+    sent = []
+    inner = conn.rest
+
+    def rest(method, path, body=None):
+        if path == pricing_load.PLACE_PATH:
+            line = body["graph"]["records"][1]["record"]
+            sent.append(sorted(line))
+            if "ProductSellingModelId" in line:
+                raise RuntimeError('Salesforce API error 400: {"errorResponse":[{"errorCode":"INVALID_API_INPUT",'
+                                   '"message":"You do not have the access on field QuoteLineItem : '
+                                   'ProductSellingModelId. Ask your Salesforce admin for help."}]}')
+        return inner(method, path, body)
+    conn.rest = rest
+    missing = []
+    ln = {"Product": "01tP", "PricebookEntry": "01uE", "ProductSellingModel": "0jP1", "Quantity": 1,
+          "StartDate": "2027-01-01", "EndDate": "2028-01-01", "SellingModelType": "TermDefined"}
+    q = pricing_load._place_quote(conn, "T1", "01sSTD", ln, missing)
+    assert q and missing == ["QuoteLineItem.ProductSellingModelId"] and len(sent) == 2
+    assert "ProductSellingModelId" not in sent[1] and "PricebookEntryId" in sent[1]

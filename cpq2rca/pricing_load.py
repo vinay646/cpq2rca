@@ -662,7 +662,10 @@ PLACE_PATH = "connect/rev/sales-transaction/actions/place"
 QUOTE_PREFIX = "CPQ2RCA plan route test"
 
 
-def _place_quote(conn, name: str, pricebook: str, ln: dict) -> str:
+ESSENTIAL_LINE = {"attributes", "QuoteId", "Product2Id", "PricebookEntryId", "Quantity"}
+
+
+def _place_quote(conn, name: str, pricebook: str, ln: dict, no_access: list | None = None) -> str:
     """One real quote with one line through Place Sales Transaction, priced by whatever the org routes quotes
     to (Revenue Settings or a procedure plan). Returns the quote id once its line has a net price."""
     item = {"attributes": {"type": "QuoteLineItem", "method": "POST"}, "QuoteId": "@{refQuote.id}",
@@ -679,15 +682,24 @@ def _place_quote(conn, name: str, pricebook: str, ln: dict) -> str:
                 {"referenceId": "refQuote", "record": {"attributes": {"type": "Quote", "method": "POST"},
                                                        "Name": name, "Pricebook2Id": pricebook}},
                 {"referenceId": "refLine", "record": item}]}}
-    for _ in range(3):  # options an API version does not know: drop them and send again
+    for _ in range(8):
         try:
             r = conn.rest("POST", PLACE_PATH, body) or {}
             break
         except RuntimeError as e:
             m = re.search(r'Unrecognized field \\?"(\w+)\\?"', str(e))
-            if not m or m.group(1) not in body:
-                raise
-            body.pop(m.group(1))
+            if m and m.group(1) in body:  # an option this API version does not know: drop it, send again
+                body.pop(m.group(1))
+                continue
+            # a line field the API user cannot access: leave it out if Revenue Cloud can derive it (the selling
+            # model comes from the price book entry), and report it (data loads need that access too)
+            m = re.search(r"do not have the access on field (\w+) : (\w+)", str(e))
+            if m and m.group(1) == "QuoteLineItem" and m.group(2) in item and m.group(2) not in ESSENTIAL_LINE:
+                item.pop(m.group(2))
+                if no_access is not None and f"QuoteLineItem.{m.group(2)}" not in no_access:
+                    no_access.append(f"QuoteLineItem.{m.group(2)}")
+                continue
+            raise
     if r.get("success") is False or r.get("errors"):
         raise RuntimeError(f"place quote: {json.dumps(r.get('errors') or r)[:600]}")
     end = time.time() + 180  # placing is asynchronous: wait for the quote and its priced line
@@ -766,7 +778,8 @@ def plan_route_test(conn, ds, run_dir: Path) -> dict:
             if err:
                 raise RuntimeError(f"switch the copy on: {err}")
         res["steps"].append("quote A: as the org is set up now")
-        qa = _place_quote(conn, f"{QUOTE_PREFIX} A {res['at']}", book, ln)
+        res["no_field_access"] = []
+        qa = _place_quote(conn, f"{QUOTE_PREFIX} A {res['at']}", book, ln, res["no_field_access"])
         made.append(qa)
         res["quote_a"] = _quote_net(conn, qa)
         change = {"ExpressionSetApiName": copy["ApiName"], "ExpressionSetDefinitionId": defs.get(copy["ApiName"]),
@@ -779,7 +792,7 @@ def plan_route_test(conn, ds, run_dir: Path) -> dict:
             raise RuntimeError(f"point the plan at the copy: {json.dumps(bad[0].get('errors'))[:400]}")
         res["plan_editable"] = True
         res["steps"].append("plan option pointed at the copy; quote B")
-        qb = _place_quote(conn, f"{QUOTE_PREFIX} B {res['at']}", book, ln)
+        qb = _place_quote(conn, f"{QUOTE_PREFIX} B {res['at']}", book, ln, res["no_field_access"])
         made.append(qb)
         res["quote_b"] = _quote_net(conn, qb)
     except Exception as e:  # noqa: BLE001 - always restore below
